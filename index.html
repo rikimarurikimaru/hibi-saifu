@@ -211,7 +211,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '5.0';
+const APP_VERSION = '5.1';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = 'https://hibi-saifu-push.hibisaifu-7k2m.workers.dev';
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
@@ -219,7 +219,7 @@ const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSB
 /* ========== データ ========== */
 const KEY = 'hibi-saifu.v1';
 const DEFAULT = () => ({
-  v: 4, setup: false, items: [], history: {}, monthSettings: {},
+  v: 4, setup: false, items: [], history: {}, monthSettings: {}, zeroDays: {}, lastLv: 1,
   notify: { on: false, mOn: true, morning: '07:30', eOn: true, evening: '21:00', over: true },
   cats: [
     { id: 'food', icon: '🍙', name: '食費' }, { id: 'daily', icon: '🧴', name: '日用品' },
@@ -327,6 +327,24 @@ const bar = (used, total, color) => `<div class="flowbar" style="margin:10px 0 2
 const kpi = (label, v, cls = '') => `<div><div class="sub">${label}</div><b class="num ${cls}">${v}</b></div>`;
 
 /* ---------- 今日（ホーム） ---------- */
+// 育つキャラクター「コツ」：貯めた額でレベル、連続記録で元気
+function petCard() {
+  const g = growth(), st = streak();
+  const mood = st.days >= 7 ? '🔥' : st.days >= 3 ? '✨' : st.days === 0 ? '💤' : '';
+  const levelUp = g.lv > (S.lastLv || 1);
+  return `<div class="card" style="padding:12px 16px;${levelUp ? 'outline:2px solid var(--off);outline-offset:-2px' : ''}">
+    <div class="row">
+      <div style="font-size:44px;line-height:1;position:relative">${g.stage.icon}<span style="position:absolute;right:-8px;top:-6px;font-size:18px">${mood}</span></div>
+      <div style="flex:1;min-width:0">
+        <div class="between"><b>コツ <span class="num">Lv.${g.lv}</span> <span class="sub">${g.stage.name}</span></b><span class="sub num">${st.days ? `🔥 ${st.days}日連続` : '記録して起こそう'}</span></div>
+        <div class="flowbar" style="margin:6px 0 2px;height:8px"><div style="width:${g.progress * 100}%;background:var(--off)"></div></div>
+        <div class="sub num">貯めた額 ${yen(g.total)} · 次まで ${yen(g.toNext)}</div>
+      </div>
+    </div>
+    ${levelUp ? `<button class="btn" style="margin-top:10px;padding:10px;background:var(--off)" data-act="lvok">🎉 レベル${g.lv}になった！</button>` : ''}
+    ${!st.today ? `<button class="btn ghost" style="margin-top:10px;padding:10px;font-size:15px" data-act="zeroday">今日は使わなかった ✓</button>` : ''}
+  </div>`;
+}
 function vToday() {
   const t = todayKey();
   const c = compute(getPeriod(t));
@@ -341,6 +359,7 @@ function vToday() {
       <span class="badge ${d.off ? 'off' : 'on'}">${dayLabel(t)}</span>
     </div>
 
+    ${petCard()}
     <div class="card hero" style="${over ? 'outline:2px solid var(--danger);outline-offset:-2px' : ''}">
       <div class="label">今日</div>
       <div class="big num ${over ? 'neg' : ''}">${fmt(Math.abs(left))}<small>円 ${over ? 'オーバー' : '残り'}</small></div>
@@ -372,7 +391,7 @@ function vToday() {
     <div class="quick">${S.cats.slice(0, 8).map(c => `<button data-act="add" data-v="${c.id}"><span class="e">${c.icon}</span><span class="n">${esc(c.name)}</span></button>`).join('')}</div>
     <div class="section-label">今日の記録</div>
     <div class="card" style="padding:4px 16px">
-      ${todays.length ? `<div class="list">${todays.map(itemRow).join('')}</div>` : '<div class="empty" style="padding-bottom:18px">まだ記録はありません</div>'}
+      ${todays.length ? `<div class="list">${todays.map(itemRow).join('')}</div>` : S.zeroDays?.[t] ? '<div class="empty" style="padding-bottom:18px">今日は使わなかった日 ✓ <button class="link" data-act="zeroundo">取り消す</button></div>' : '<div class="empty" style="padding-bottom:18px">まだ記録はありません</div>'}
     </div>`;
 }
 
@@ -672,6 +691,9 @@ function download(name, text, mime) {
 const ACT = {
   tab: v => { ui.tab = v; render(); window.scrollTo(0, 0); },
   toggle: v => { ui.open[v] = !ui.open[v]; render(); },
+  zeroday: () => { S.zeroDays = { ...(S.zeroDays || {}), [todayKey()]: true }; save(); render(); },
+  zeroundo: () => { const z = { ...(S.zeroDays || {}) }; delete z[todayKey()]; S.zeroDays = z; save(); render(); },
+  lvok: () => { S.lastLv = growth().lv; save(); render(); },
   add: v => openSheet({ ...(v ? { cat: v } : {}), ...(ui.tab === 'hist' && ui.selDay ? { date: ui.selDay } : {}) }),
   addday: v => openSheet({ date: v }),
   edit: v => { const it = S.items.find(x => x.id === +v); if (it) openSheet({ ...it, pay: it.pay || '', amount: String(it.amount) }); },

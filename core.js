@@ -175,3 +175,39 @@ function payTotals(c) {
 }
 
 const dayLabel = k => isWeekend(k) ? '休日' : (isHoliday(k) ? '祝日' : '平日');
+
+/* ========== 育つキャラクター「コツ」 ==========
+   貯めた額 = 終わった月の貯蓄可能額（実際に残った額）＋ 今月の節約分。これでレベルが上がる（1万円ごと）。
+   連続記録 = 記録した日（支出などの記録がある日、または「今日は使わなかった」を押した日）が続いた日数。
+   連続が途切れても、レベル（貯めた額）は下がらない。 */
+const STAGES = [
+  { lv: 1, icon: '🥚', name: 'たまご' }, { lv: 2, icon: '🐣', name: 'うまれたて' }, { lv: 4, icon: '🐥', name: 'ひよこ' },
+  { lv: 7, icon: '🐔', name: 'たくましい' }, { lv: 11, icon: '🦚', name: 'りっぱ' }, { lv: 16, icon: '🐉', name: 'でんせつ' },
+];
+const LV_STEP = 10000;
+function totalSaved() {
+  const cur = getPeriod(todayKey());
+  if (!S.items.length) return 0;
+  const first = S.items.reduce((m, i) => i.date < m ? i.date : m, S.items[0].date);
+  let total = 0;
+  for (let p = getPeriod(first < cur.start ? first : cur.start); p.start <= cur.start; p = shiftPeriod(p, 1)) {
+    const c = compute(p);
+    total += c.ended ? c.savable : c.saved;
+    // 使い始める前の日（最初の記録より前）は、記録していないだけなので「節約」に数えない
+    total -= sum(c.days.filter(d => d.key < first && d.key < todayKey()), d => d.diff);
+  }
+  return Math.max(0, total);
+}
+function growth(total = totalSaved()) {
+  const lv = Math.floor(total / LV_STEP) + 1;
+  const stage = STAGES.filter(s => s.lv <= lv).pop();
+  return { total, lv, stage, next: lv * LV_STEP, toNext: lv * LV_STEP - total, progress: (total % LV_STEP) / LV_STEP };
+}
+const recordedDays = () => { const set = new Set(S.items.map(i => i.date)); Object.keys(S.zeroDays || {}).forEach(k => set.add(k)); return set; };
+// 今日まで続いている記録の日数（今日まだ記録がなければ、昨日までの連続を数える）
+function streak() {
+  const set = recordedDays(), t = todayKey();
+  let k = set.has(t) ? t : addDays(t, -1), n = 0;
+  while (set.has(k)) { n++; k = addDays(k, -1); }
+  return { days: n, today: set.has(t) };
+}

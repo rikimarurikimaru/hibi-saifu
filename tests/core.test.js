@@ -223,3 +223,35 @@ test('月末の貯蓄可能額 = 総収入 − 固定費 − 生活費の外 −
   assert.ok(c.ended);
   assert.equal(c.savable, 200000 - 90000 - 5000 - 50000);
 });
+
+test('キャラクター：貯めた額でレベルが上がる（1万円ごと）。連続記録は途切れてもレベルは下がらない', () => {
+  // 12月分（終わった月）：月給20万 − 固定費9万 − 支出5万 = 6万円残った
+  setup([exp('2026-12-01', 50000)]); at('2027-01-10');
+  // 今月（12/25〜）の節約分：12/25〜1/9 の目標の合計（記録なし）
+  const c = cur(), saved = c.saved;
+  const g = growth();
+  const before = 2000 * 4 + 4500 * 2;   // 11/25〜11/30（最初の記録より前）は数えない
+  assert.equal(g.total, 60000 - before + saved);
+  assert.equal(g.lv, Math.floor((60000 - before + saved) / 10000) + 1);
+  assert.equal(growth(0).stage.icon, '🥚');
+  assert.equal(growth(15000).stage.icon, '🐣');
+  assert.equal(growth(35000).stage.icon, '🐥');
+  assert.equal(growth(160000).stage.icon, '🐉');
+  assert.equal(growth(25000).toNext, 5000);
+});
+
+test('連続記録：記録した日か「使わなかった日」が続いた日数。今日まだなら昨日まで', () => {
+  setup([exp('2026-12-01', 500), exp('2026-12-02', 800)]); at('2026-12-03');
+  S.zeroDays = { '2026-11-30': true };
+  assert.deepEqual(streak(), { days: 3, today: false });
+  S.zeroDays['2026-12-03'] = true;
+  assert.deepEqual(streak(), { days: 4, today: true });
+  at('2026-12-05');
+  assert.deepEqual(streak(), { days: 0, today: false });
+});
+
+test('貯めた額には、使い始める前の日（最初の記録より前）を数えない', () => {
+  setup([exp('2026-11-28', 1000)]); at('2026-11-30');
+  // 11/25〜27 は使い始める前。11/28 は 4,500 − 1,000 = 3,500、11/29 は記録なし 4,500
+  assert.equal(totalSaved(), 3500 + 4500);
+});
