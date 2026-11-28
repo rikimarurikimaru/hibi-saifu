@@ -172,3 +172,20 @@ test('祝日は「祝日も土日扱い」がオンなら土日の目標', () =>
   S.plan.holidayOff = false;
   assert.equal(day(cur(), '2027-01-11').budget, 2000);
 });
+
+test('今回だけの支払い（前月のスマホ代 未払い分 12,000円）は、日・週・月の生活費に入れず、その月の貯蓄可能額から引く', () => {
+  setup([exp('2026-12-01', 1500), { id: 500, ts: 500, type: 'fixed', fix: 'once', amount: 12000, date: '2026-12-01', memo: '前月のスマホ代' }]);
+  at('2026-12-01');
+  const c = cur();
+  assert.equal(day(c, '2026-12-01').spent, 1500);
+  assert.equal(c.week.spent, 1500);
+  assert.equal(c.spent, 1500);
+  assert.equal(c.left, 80000 - 1500);
+  assert.equal(c.extraFixed, 12000);
+  assert.equal(c.savable, 30000 - 12000);
+  // 決まった固定費の支払い記録は、設定で引いてあるので二重に引かない
+  S.items.push({ id: 501, type: 'fixed', fix: 1, amount: 65000, date: '2026-12-02' });
+  assert.equal(cur().savable, 18000);
+  // 翌月には影響しない
+  assert.equal(compute(getPeriod('2027-01-05')).extraFixed, 0);
+});
