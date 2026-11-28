@@ -340,7 +340,9 @@ function compute(period) {
     else d.extraSpread += it.amount;
   }
   const W = sum(days, d => d.w) || 1;
-  const free = pl.dayMode === 'ratio' ? freeMoney() : sum(days, d => d.w);
+  // 期間に使えるお金は常に「収入 − 固定費 − 先取り貯金」。金額指定のときは、日々の額だけ指定どおりにする
+  const free = freeMoney();
+  const amountMode = pl.dayMode !== 'ratio';
   const suf = new Array(n + 1).fill(0), sufOff = new Array(n + 1).fill(0);
   for (let i = n - 1; i >= 0; i--) { suf[i] = suf[i + 1] + days[i].w; sufOff[i] = sufOff[i + 1] + (days[i].off ? days[i].w : 0); }
   const floor = Math.max(0, +pl.minWeekday || 0);
@@ -354,9 +356,10 @@ function compute(period) {
   };
 
   // 基本の配分（平日の最低額を下回るなら、平日を最低額にして残りを休日へ）
-  days.forEach(d => d.base = free * d.w / W);
+  days.forEach(d => d.base = amountMode ? d.w : free * d.w / W);
   const nW = days.filter(d => !d.off).length;
-  if (floor && nW && days.find(d => !d.off).base < floor) {
+  if (amountMode) { if (floor) days.forEach(d => { if (!d.off) d.base = Math.max(d.base, floor); }); }
+  else if (floor && nW && days.find(d => !d.off).base < floor) {
     const rest = free - floor * nW, offW = sum(days.filter(d => d.off), d => d.w);
     days.forEach(d => d.base = d.off ? (offW ? Math.max(0, rest) * d.w / offW : 0) : floor);
     if (rest < 0) short += -rest;
