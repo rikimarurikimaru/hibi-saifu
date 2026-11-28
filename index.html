@@ -211,7 +211,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '4.0';
+const APP_VERSION = '4.1';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = '';   // サーバー公開後にURLを入れる（空のあいだは通知の設定を隠す）
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
@@ -230,27 +230,27 @@ const DEFAULT = () => ({
   // 初期値（すべて設定画面で変えられる）
   plan: {
     periodType: 'payday', payday: 25, payAdjust: true,
-    income: 200000, life: 80000,
+    income: 200000,
     fixed: [ { id: 1, name: '家賃', amount: 65000 }, { id: 2, name: '光熱費', amount: 12000 },
              { id: 3, name: '通信費', amount: 5000 }, { id: 4, name: '保険・サブスク', amount: 8000 } ],
     weekdayAmt: 2000, holidayAmt: 4500, holidayOff: true,
   },
 });
 // 古い形式のデータを新しい形に直す。支出の記録はそのまま残す
-const OLD_PLAN_KEYS = ['dayMode', 'ratio', 'surplus', 'deficit', 'minWeekday', 'rule', 'saving', 'goalPurpose', 'goalLabel'];
+const OLD_PLAN_KEYS = ['life', 'dayMode', 'ratio', 'surplus', 'deficit', 'minWeekday', 'rule', 'saving', 'goalPurpose', 'goalLabel'];
 const OLD_KEYS = ['adjusts', 'warnSkip', 'overrides', 'recalcSkip', 'budgetLog', 'closings', 'goalMonths'];
 function normalize(d) {
   const def = DEFAULT();
   const plan = { ...def.plan, ...d.plan };
   // 生活費予算がまだない（前の形式）なら、前の「月給 − 固定費 − 貯金目標」を引き継ぐ
-  if (d.plan && d.plan.life === undefined && d.plan.saving !== undefined)
-    plan.life = Math.max(0, (+d.plan.income || 0) - fixedTotal(d.plan.fixed) - (+d.plan.saving || 0));
   OLD_PLAN_KEYS.forEach(k => delete plan[k]);
   // 終わった月に保存した設定も、生活費予算の形に直す
   const history = {};
   for (const [k, h] of Object.entries(d.history || {}))
-    history[k] = h.life !== undefined ? h : { income: h.income, fixed: h.fixed, fixedList: [], life: h.income - h.fixed - (h.saving || 0), weekdayAmt: h.weekdayAmt, holidayAmt: h.holidayAmt };
-  const out = { ...def, ...d, plan, history, monthSettings: d.monthSettings || {}, notify: { ...def.notify, ...(d.notify || {}) } };
+    history[k] = { income: h.income, fixed: h.fixed, fixedList: h.fixedList || [], weekdayAmt: h.weekdayAmt, holidayAmt: h.holidayAmt };
+  const monthSettings = {};
+  for (const [k, m] of Object.entries(d.monthSettings || {})) { const { life, ...rest } = m; monthSettings[k] = rest; }
+  const out = { ...def, ...d, plan, history, monthSettings, notify: { ...def.notify, ...(d.notify || {}) } };
   OLD_KEYS.forEach(k => delete out[k]);
   return out;
 }
@@ -362,8 +362,7 @@ function vToday() {
       <div class="between" style="margin-top:8px">${kpi('生活費予算', yen(c.life))}${kpi('支出合計', yen(c.spent))}${kpi('使用率', pct(c.usage), c.left < 0 ? 'neg' : '')}</div>
       <div class="between" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><span>貯蓄可能額</span><b class="num ${c.savable < 0 ? 'neg' : 'pos'}">${yen(c.savable)}</b></div>
     </div>
-    ${c.savable < 0 ? `<div class="banner" style="background:var(--danger-soft)">⚠️ 貯蓄可能額がマイナスです。収入・固定費・生活費予算を見直してください。</div>` : ''}
-    ${c.targetOver > 0 ? `<button class="banner" style="background:var(--danger-soft)" data-act="tab" data-v="plan">⚠️ この月は日次目標の合計（${yen(c.targetSum)}）が生活費予算（${yen(c.life)}）を <b class="neg">${yen(c.targetOver)}</b> 超えています <span class="link">プランを見る ›</span></button>` : ''}
+    ${c.savable < 0 ? `<div class="banner" style="background:var(--danger-soft)">⚠️ この月の貯蓄可能額がマイナスです。収入・固定費・日次目標を見直してください。</div>` : ''}
 
     ${strip.length ? `<div class="card" style="padding:14px 16px">
       <h2 style="margin-bottom:10px">この先の目標</h2>
@@ -483,7 +482,9 @@ function vHist() {
 const editing = () => ui.planMonth ? S.monthSettings[ui.planMonth] : S.plan;
 function planFields(pl, prefix) {
   const b = k => `data-bind="${prefix}${k}"`;
-  const fx = fixedTotal(pl.fixed), sv = (+pl.income || 0) - fx - (+pl.life || 0);
+  const fx = fixedTotal(pl.fixed), c = compute(getPeriod(prefix ? ui.planMonth : todayKey()));
+  const p = { income: +pl.income || 0, fixed: fx, weekdayAmt: +pl.weekdayAmt || 0, holidayAmt: +pl.holidayAmt || 0 };
+  const life = targetSum(p, c.period), sv = p.income - fx - life;
   return `<div class="list">
       <div class="field"><span class="lb">💰 月間総収入</span><span class="yenwrap"><input class="inp num" type="number" inputmode="numeric" ${b('income')} data-num value="${pl.income}">円</span></div>
       <div style="padding:12px 0 6px"><div class="between"><span class="lb" style="font-weight:600">🏠 固定費</span><b class="num">合計 ${fmt(fx)}円</b></div>
@@ -491,18 +492,14 @@ function planFields(pl, prefix) {
           <input class="inp amt num" type="number" inputmode="numeric" ${b(`fixed.${f.id}.amount`)} data-num value="${f.amount}">
           <button class="x" data-act="fixdel" data-v="${f.id}" aria-label="削除">✕</button></div>`).join('')}
         <button class="link" data-act="fixadd" style="padding:8px 0">＋ 固定費を追加</button></div>
-      <div class="field"><span class="lb">🧺 月間生活費予算</span><span class="yenwrap"><input class="inp num" type="number" inputmode="numeric" ${b('life')} data-num value="${pl.life}">円</span></div>
       <div class="field"><span class="lb pos">平日の目標<small>1日あたり</small></span><span class="yenwrap"><input class="inp num" type="number" inputmode="numeric" ${b('weekdayAmt')} data-num value="${pl.weekdayAmt}">円</span></div>
       <div class="field"><span class="lb offc">土日の目標<small>1日あたり</small></span><span class="yenwrap"><input class="inp num" type="number" inputmode="numeric" ${b('holidayAmt')} data-num value="${pl.holidayAmt}">円</span></div>
     </div>
-    <div class="result" style="${sv < 0 ? 'background:var(--danger-soft)' : ''}"><div class="sub">貯蓄可能額（総収入 − 固定費 − 生活費予算）</div>
+    <div class="result" style="background:var(--bg)"><div class="sub">${monthName(c.period.start)}分の生活費予算（日次目標の合計）</div>
+      <div class="v num" style="font-size:20px">${yen(life)}</div>
+      <div class="sub">平日 ${yen(p.weekdayAmt)}×${c.nW}日 ＋ 土日祝 ${yen(p.holidayAmt)}×${c.nO}日</div></div>
+    <div class="result" style="${sv < 0 ? 'background:var(--danger-soft)' : ''}"><div class="sub">${monthName(c.period.start)}分の貯蓄可能額（総収入 − 固定費 − 生活費予算）</div>
       <div class="v num ${sv < 0 ? 'neg' : ''}">${yen(sv)}</div>${sv < 0 ? '<div class="neg" style="font-weight:700">⚠️ マイナスになっています</div>' : ''}</div>`;
-}
-function targetCheck(c) {
-  return `<div class="result" style="${c.targetOver ? 'background:var(--danger-soft)' : 'background:var(--bg)'}">
-    <div class="sub">${monthName(c.period.start)}分の日次目標の合計（平日${c.nW}日・土日祝${c.nO}日）</div>
-    <div class="v num ${c.targetOver ? 'neg' : ''}" style="font-size:20px">${yen(c.targetSum)} <span class="sub">/ 生活費予算 ${yen(c.life)}</span></div>
-    ${c.targetOver ? `<div class="neg" style="font-weight:700">⚠️ ${yen(c.targetOver)} 超えています</div>` : ''}</div>`;
 }
 function vPlan() {
   const cur = getPeriod(todayKey());
@@ -519,8 +516,8 @@ function vPlan() {
     <div class="card">
       <div class="sub" style="margin-bottom:4px">毎月この設定を使います（月ごとの設定がある月は除く）</div>
       ${planFields(pl, '')}
-      ${(() => { const c = compute(cur); return c.plan.custom ? `<div class="sub" style="margin-top:10px">今の月（${monthName(cur.start)}分）は月ごとの設定を使っています。</div>` : targetCheck(c); })()}
-      <div class="sub" style="margin-top:8px">今の月の日次目標の合計が生活費予算を超える変更は保存できません。先の月で超える場合は、その月になったときにお知らせします。</div>
+      ${compute(cur).plan.custom ? `<div class="sub" style="margin-top:10px">今の月（${monthName(cur.start)}分）は月ごとの設定を使っています。</div>` : ''}
+      <div class="sub" style="margin-top:8px">生活費予算は、その月の平日・土日の日数に合わせて自動で計算します（月ごとに変わります）。</div>
     </div>
     <div class="section-label">日と月の区切り</div>
     <div class="card"><div class="list">
@@ -531,14 +528,14 @@ function vPlan() {
     : `
     <div class="card">
       <div class="field" style="padding-top:0"><span class="lb">月</span><select class="inp" style="width:190px" data-pm>${[...new Set([...months, ...customList])].sort().map(st => `<option value="${st}" ${pm === st ? 'selected' : ''}>${monthName(st)}分（${md(st)}〜）${S.monthSettings[st] ? ' ✎' : ''}</option>`).join('')}</select></div>
-      ${custom ? `${planFields(custom, 'ms.')}${targetCheck(compute(getPeriod(pm)))}
+      ${custom ? `${planFields(custom, 'ms.')}
         <button class="btn danger" style="margin-top:12px" data-act="msdel">この月を通常の設定に戻す</button>`
       : `<div class="sub" style="margin:6px 0 12px">${monthName(pm)}分は通常の設定を使っています。</div>
         <button class="btn" data-act="msadd">${monthName(pm)}分だけ設定を変える</button>`}
       <div class="sub" style="margin-top:10px">月ごとの設定は、その月だけに使います。翌月以降と通常の設定は変わりません。</div>
     </div>
     ${customList.length ? `<div class="section-label">月ごとの設定がある月</div><div class="card" style="padding:6px 16px"><div class="list">${customList.map(st => { const p = planFor(st); return `<button class="item" data-act="pmode" data-v="${st}"><span class="main"><div class="t">${monthName(st)}分</div>
-      <div class="s">生活費予算 ${yen(p.life)} · 平日 ${yen(p.weekdayAmt)} · 土日 ${yen(p.holidayAmt)} · 貯蓄可能額 ${yen(savable(p))}</div></span><span>›</span></button>`; }).join('')}</div></div>` : ''}`}`;
+      <div class="s">平日 ${yen(p.weekdayAmt)} · 土日 ${yen(p.holidayAmt)} · 生活費予算 ${yen(compute(getPeriod(st)).life)} · 貯蓄可能額 ${yen(compute(getPeriod(st)).savable)}</div></span><span>›</span></button>`; }).join('')}</div></div>` : ''}`}`;
 }
 
 /* ---------- 設定 ---------- */
@@ -670,21 +667,9 @@ function renderSheet(first = false) {
 }
 function closeSheet() { ui.sheet = null; renderSheet(); }
 
-/* ========== 設定の保存チェック ==========
-   今の予算管理月の日次目標の合計が、生活費予算を超える変更は保存しない（今の月だけをチェック）。
-   先の月で超える場合は保存を止めず、その月になったらホームで警告する。 */
-function changePlan(apply) {
-  const before = JSON.stringify(S);
-  const cOld = compute(getPeriod(todayKey()));
-  apply();
-  const cNew = compute(getPeriod(todayKey()));
-  if (cNew.targetOver > 0 && cNew.targetOver > cOld.targetOver) {
-    S = JSON.parse(before);
-    alert(`保存できません。\n今の月（${monthName(cNew.period.start)}分）の日次目標の合計 ${yen(cNew.targetSum)} が、生活費予算 ${yen(cNew.life)} を ${yen(cNew.targetOver)} 超えます。\n目標を下げるか、生活費予算を見直してください。`);
-    render(); return false;
-  }
-  S.setup = true; save(); render(); return true;
-}
+/* ========== 設定の変更 ==========
+   生活費予算は日次目標の合計なので、目標と予算が食い違うことはない。変更したらすぐ計算し直す */
+function changePlan(apply) { apply(); S.setup = true; save(); render(); return true; }
 
 /* ========== 操作 ========== */
 function download(name, text, mime) {
@@ -757,7 +742,7 @@ const ACT = {
   // プラン
   pmode: v => { ui.planMonth = v || null; render(); window.scrollTo(0, 0); },
   msadd: () => { const st = ui.planMonth; const pl = S.plan;
-    changePlan(() => { S.monthSettings = { ...S.monthSettings, [st]: { income: pl.income, fixed: pl.fixed.map(f => ({ ...f })), life: pl.life, weekdayAmt: pl.weekdayAmt, holidayAmt: pl.holidayAmt } }; }); },
+    changePlan(() => { S.monthSettings = { ...S.monthSettings, [st]: { income: pl.income, fixed: pl.fixed.map(f => ({ ...f })), weekdayAmt: pl.weekdayAmt, holidayAmt: pl.holidayAmt } }; }); },
   msdel: () => { const st = ui.planMonth; if (!confirm(`${monthName(st)}分を通常の設定に戻しますか？`)) return;
     changePlan(() => { const m = { ...S.monthSettings }; delete m[st]; S.monthSettings = m; }); },
   payday: v => changePlan(() => { freezePast(); S.plan.payday = clamp(S.plan.payday + +v, 1, 31); }),

@@ -74,9 +74,9 @@ function shiftPeriod(p, n) {
              残額 = 今日の目標 − 今日の支出
      週次 … 月〜日。週間予算 = その週の各日の目標の合計。月の境目で区切る（翌月の日は翌月の週に入る）
              週間残額 = 週間予算 − その週の支出
-     月次 … 生活費予算（設定した金額）。月間残額 = 生活費予算 − 月の支出合計（実際の支出だけで計算）
-   日次目標の合計と生活費予算は別々に管理する。合計が予算を超える月は警告だけ出す。
-   貯蓄可能額 = 総収入 − 固定費合計 − 生活費予算（表示するだけ） */
+     月次 … 生活費予算 = その月の日次目標の合計（平日目標×平日数 ＋ 土日目標×土日数。月ごとに変わる）
+             月間残額 = 生活費予算 − 月の支出合計（実際の支出だけで計算）
+   貯蓄可能額 = 総収入 − 固定費合計 − 生活費予算（表示するだけ。月ごとに変わる） */
 
 // 支払い方法（将来、カードの締め日などを足せるよう一覧データにしておく）
 const DEFAULT_PAYS = [
@@ -91,17 +91,16 @@ const fixedTotal = (list = S.plan.fixed) => sum(list || [], f => +f.amount || 0)
 // 通常設定から、計算に使う設定を作る
 function planFromSettings(pl) {
   return { income: +pl.income || 0, fixedList: (pl.fixed || []).map(f => ({ ...f })), fixed: fixedTotal(pl.fixed),
-           life: +pl.life || 0, weekdayAmt: +pl.weekdayAmt || 0, holidayAmt: +pl.holidayAmt || 0 };
+           weekdayAmt: +pl.weekdayAmt || 0, holidayAmt: +pl.holidayAmt || 0 };
 }
 // その月の設定：月ごとの設定（S.monthSettings）＞ 終わった月に保存した設定（S.history）＞ 通常設定
 function planFor(start) {
   const ms = S.monthSettings && S.monthSettings[start];
   if (ms) return { ...planFromSettings(ms), custom: true };
   const h = S.history && S.history[start];
-  if (h && h.life !== undefined) return h;
+  if (h && h.weekdayAmt !== undefined) return h;
   return planFromSettings(S.plan);
 }
-const savable = p => p.income - p.fixed - p.life;       // 貯蓄可能額
 const monthName = start => `${+start.slice(0, 4)}年${+start.slice(5, 7)}月`;   // 開始日の年月で呼ぶ（11/25〜 は 11月分）
 const weekOf = k => addDays(k, -((P(k).getDay() + 6) % 7));   // その週の月曜
 // その月の日次目標の合計（設定を保存する前のチェックにも使う）
@@ -141,13 +140,13 @@ function compute(period) {
     w.usage = w.budget > 0 ? w.spent / w.budget : 0;
     w.daysLeft = w.days.filter(d => d.key >= t).length;
   });
-  const spent = sum(days, d => d.spent), tSum = sum(days, d => d.budget);
+  const spent = sum(days, d => d.spent), life = sum(days, d => d.budget);   // 生活費予算 = 日次目標の合計
   return {
     period, plan: p, days, weeks, n, todayIdx,
     week: todayIdx >= 0 && todayIdx < n ? weeks[days[todayIdx].week] : null,
-    life: p.life, spent, left: p.life - spent, usage: p.life > 0 ? spent / p.life : 0,
-    savable: savable(p),
-    targetSum: tSum, targetOver: Math.max(0, tSum - p.life),
+    life, spent, left: life - spent, usage: life > 0 ? spent / life : 0,
+    savable: p.income - p.fixed - life,                 // 貯蓄可能額
+    targetSum: life,
     nW: days.filter(d => !d.off).length, nO: days.filter(d => d.off).length,
     ended: todayIdx >= n,
   };

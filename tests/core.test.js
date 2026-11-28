@@ -17,7 +17,7 @@ const exp = (date, amount, pay = 'card', type = 'expense') => ({ id: ++id, ts: i
 function setup(items = []) {
   global.S = {
     items, history: {}, monthSettings: {},
-    plan: { periodType: 'payday', payday: 25, payAdjust: true, income: 200000, life: 80000,
+    plan: { periodType: 'payday', payday: 25, payAdjust: true, income: 200000,
             fixed: [{ id: 1, name: '家賃', amount: 65000 }, { id: 2, name: 'そのほか', amount: 25000 }],
             weekdayAmt: 2000, holidayAmt: 4500, holidayOff: true },
   };
@@ -26,11 +26,17 @@ const at = d => { NOW = d + 'T12:00:00'; };
 const cur = () => compute(getPeriod(todayKey()));
 const day = (c, k) => c.days.find(d => d.key === k);
 
-test('貯蓄可能額 = 総収入 − 固定費合計 − 生活費予算（設定から計算）', () => {
+test('生活費予算 = その月の日次目標の合計。貯蓄可能額 = 総収入 − 固定費合計 − 生活費予算（月ごとに変わる）', () => {
   setup(); at('2026-12-01');
-  assert.equal(cur().savable, 30000);
-  S.plan.life = 120000;
-  assert.equal(cur().savable, -10000);
+  let c = cur();
+  assert.equal(c.life, 2000 * 22 + 4500 * 8);   // 11月分：80,000円
+  assert.equal(c.savable, 30000);
+  at('2027-01-05');                              // 12月分（年末年始の祝日あり）：平日19日・土日祝12日
+  c = cur();
+  assert.equal(c.life, 2000 * 19 + 4500 * 12);  // 92,000円
+  assert.equal(c.savable, 200000 - 90000 - 92000);
+  S.plan.weekdayAmt = 3000; S.plan.holidayAmt = 10000;
+  assert.ok(cur().savable < 0);
 });
 
 test('予算管理期間は25日〜翌月24日（11月分・12月分・1月分）', () => {
@@ -48,12 +54,9 @@ test('日次：目標は設定した金額のまま（月によって変えな�
   assert.equal(d.budget, 1800);
   assert.equal(d.spent, 2300);
   assert.equal(d.over, 500);
-  // 目標の合計が予算を超える月（12月分 = 12/25〜）でも、目標は変わらない
+  // どの月でも目標は設定どおり
   setup(); at('2027-01-05');
-  const c = cur();
-  assert.ok(c.targetSum > c.life);
-  c.days.forEach(x => assert.equal(x.budget, x.off ? 4500 : 2000));
-  assert.equal(c.targetOver, c.targetSum - 80000);
+  cur().days.forEach(x => assert.equal(x.budget, x.off ? 4500 : 2000));
 });
 
 test('週次：週間予算 = 各日の目標の合計（平日2,000×5 + 土日4,500×2 = 19,000）。支出12,000なら残り7,000', () => {
@@ -90,15 +93,16 @@ test('月をまたぐ週：月末が木曜なら、翌月の金〜日は翌月�
   }
 });
 
-test('月次：月間残額 = 生活費予算 − 実際の支出合計（日次目標の合計とは無関係）', () => {
+test('月次：月間残額 = 生活費予算 − 実際の支出合計', () => {
   setup([exp('2026-11-26', 3000), exp('2026-12-10', 12000, 'cash'), exp('2026-12-24', 500, 'paypay')]); at('2026-12-20');
   const c = cur();
   assert.equal(c.life, 80000);
   assert.equal(c.spent, 15500);
   assert.equal(c.left, 64500);
   assert.ok(Math.abs(c.usage - 15500 / 80000) < 1e-9);
-  S.plan.weekdayAmt = 1000;   // 目標を変えても月間残額は変わらない
-  assert.equal(cur().left, 64500);
+  S.plan.weekdayAmt = 1000;   // 目標を下げると生活費予算も下がる（支出はそのまま）
+  assert.equal(cur().life, 1000 * 22 + 4500 * 8);
+  assert.equal(cur().left, 1000 * 22 + 4500 * 8 - 15500);
 });
 
 test('支払い方法は集計だけ。前からの記録（支払い方法なし）は「未設定」。生活費には1回だけ入る', () => {
@@ -135,29 +139,30 @@ test('過去の支出を編集・削除すると、日・週・月がすぐ計�
 
 test('月ごとの設定：その月だけ変わり、翌月以降と通常設定には影響しない', () => {
   setup(); at('2027-01-30');
-  S.monthSettings['2027-01-25'] = { income: 220000, fixed: [{ id: 1, name: '家賃', amount: 65000 }], life: 90000, weekdayAmt: 2500, holidayAmt: 5000 };
+  S.monthSettings['2027-01-25'] = { income: 220000, fixed: [{ id: 1, name: '家賃', amount: 65000 }], weekdayAmt: 1500, holidayAmt: 4000 };
   const j = compute(getPeriod('2027-01-30'));
-  assert.deepEqual([j.life, j.plan.fixed, j.savable, day(j, '2027-02-01').budget], [90000, 65000, 65000, 2500]);
+  assert.equal(j.life, targetSum({ weekdayAmt: 1500, holidayAmt: 4000 }, j.period));
+  assert.deepEqual([j.plan.fixed, j.savable, day(j, '2027-02-01').budget], [65000, 220000 - 65000 - j.life, 1500]);
   const f = compute(getPeriod('2027-03-01'));
-  assert.deepEqual([f.life, f.plan.fixed, f.savable, day(f, '2027-03-01').budget], [80000, 90000, 30000, 2000]);
-  assert.equal(S.plan.life, 80000);
+  assert.deepEqual([f.plan.fixed, day(f, '2027-03-01').budget, f.savable], [90000, 2000, 200000 - 90000 - f.life]);
+  assert.equal(S.plan.weekdayAmt, 2000);
 });
 
 test('終わった月は、そのときの設定のまま残る', () => {
   setup(); at('2027-01-05');
   S.history['2026-11-25'] = planFor('2026-11-25');
-  S.plan.life = 60000; S.plan.weekdayAmt = 1500;
+  S.plan.weekdayAmt = 1500;
   const nov = compute(getPeriod('2026-12-01'));
   assert.equal(nov.life, 80000);
   assert.equal(day(nov, '2026-12-01').budget, 2000);
-  assert.equal(cur().life, 60000);
+  assert.equal(cur().life, 1500 * 19 + 4500 * 12);   // 今の月は新しい設定
 });
 
-test('保存前のチェック用：その月の日次目標の合計', () => {
+test('その月の日次目標の合計', () => {
   setup();
   const p = planFor('2026-11-25');
   assert.equal(targetSum(p, getPeriod('2026-12-01')), 80000);   // 11月分はちょうど
-  assert.equal(targetSum(p, getPeriod('2027-01-05')), 92000);   // 12月分は超える（保存は止めず、その月に警告）
+  assert.equal(targetSum(p, getPeriod('2027-01-05')), 92000);   // 12月分
   assert.equal(targetSum({ ...p, weekdayAmt: 2100 }, getPeriod('2026-12-01')), 82200);
 });
 
