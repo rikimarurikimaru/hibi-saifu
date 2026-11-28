@@ -81,6 +81,10 @@ function compute(period) {
     return { key: k, off, w: Math.max(0, +w || 0), spent: 0, special: 0, extraSpread: 0, extraToday: 0, items: [] };
   });
   const idxOf = {}; days.forEach((d, i) => idxOf[d.key] = i);
+  // 使いすぎの調整（ユーザーが「調整する」を選んだ分）。対象の日の額を均等に減らす
+  if (pl.dayMode === 'amount') for (const a of (S.adjusts || [])) for (const k of a.days) {
+    const i = idxOf[k]; if (i !== undefined) days[i].uadj = (days[i].uadj || 0) + a.amount / a.days.length;
+  }
   for (const it of S.items) {
     const i = idxOf[it.date]; if (i === undefined) continue;
     const d = days[i]; d.items.push(it);
@@ -162,7 +166,8 @@ function compute(period) {
       const s = fromBuffer(floor - a); a = floor;
       if (s && !spreadTo(adj, -s, i + 1, true)) short += s;
     }
-    d.allow = a + d.extraToday;
+    d.plan = a + d.extraToday;                      // 予定の額（調整前）
+    d.allow = d.plan - (d.uadj || 0);
     d.diff = d.allow - d.spent;                     // その日の結果（＋なら余り、−なら使いすぎ）
     if (amountMode) return;                          // 金額指定：毎日決まった額。余りも使いすぎも持ち越さない
     let r = d.allow - used(d, i);
@@ -184,3 +189,21 @@ function compute(period) {
            baseW: fw ? fw.base : 0, baseO: fo ? fo.base : 0 };
 }
 const dayLabel = k => isWeekend(k) ? '休日' : (isHoliday(k) ? '祝日' : '平日');
+
+/* ========== 使いすぎの警告（金額指定） ========== */
+const weekOf = k => addDays(k, -((P(k).getDay() + 6) % 7));   // その週の月曜
+// 今週（月〜今日）と今日、予定よりいくら多く使ったか。pending はまだ調整していない分
+function overStatus(c) {
+  const i = c.todayIdx, d = c.days[i];
+  if (S.plan.dayMode !== 'amount' || !d) return null;
+  const t = d.key, wk = weekOf(t);
+  const wdays = c.days.filter(x => weekOf(x.key) === wk && x.key <= t);
+  const over = x => x.spent - x.plan;
+  const week = Math.max(0, sum(wdays.filter(x => x.key < t), over) + Math.max(0, over(d)));
+  const today = Math.max(0, over(d));
+  const planned = sum((S.adjusts || []).filter(a => a.from === wk), a => a.amount * a.days.filter(k => k > t).length / a.days.length);
+  const restWeek = c.days.filter(x => weekOf(x.key) === wk && x.key > t).map(x => x.key);
+  const nextWeek = c.days.filter(x => weekOf(x.key) === addDays(wk, 7)).map(x => x.key);
+  return { week, today, pending: Math.max(0, week - planned), planned, restWeek, nextWeek, wk,
+           mine: (S.adjusts || []).filter(a => a.from === wk) };
+}

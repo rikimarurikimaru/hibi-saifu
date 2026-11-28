@@ -211,14 +211,14 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '2.2';
+const APP_VERSION = '2.3';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = '';   // サーバー公開後にURLを入れる（空のあいだは通知の設定を隠す）
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
 /* ========== データ ========== */
 const KEY = 'hibi-saifu.v1';
 const DEFAULT = () => ({
-  v: 1, setup: false, items: [],
+  v: 1, setup: false, items: [], adjusts: [], warnSkip: null,
   notify: { on: false, mOn: true, morning: '07:30', eOn: true, evening: '21:00', over: true },
   cats: [
     { id: 'food', icon: '🍙', name: '食費' }, { id: 'daily', icon: '🧴', name: '日用品' },
@@ -302,6 +302,27 @@ function itemRow(it) {
 }
 
 const pm = n => (n > 0 ? '+' : n < 0 ? '−' : '±') + fmt(Math.abs(n)) + '円';   // ±表示
+// 使いすぎたときだけ出す警告
+function overCard(c) {
+  const o = overStatus(c);
+  if (!o) return '';
+  const done = o.planned > 0.5 ? `<div class="sub" style="margin-top:8px">${yen(Math.round(o.planned))}を${o.mine.some(a => a.to === 'next') ? '来週' : '今週の残りの日'}で調整中 · <button class="link" data-act="unadjust">取り消す</button></div>` : '';
+  if (o.week < 1 && o.today < 1) return done ? `<div class="card" style="padding:12px 16px">${done}</div>` : '';
+  const amt = Math.round(o.pending);
+  const ask = amt >= 1 && !(S.warnSkip && S.warnSkip.wk === o.wk && S.warnSkip.amt >= amt) ? `
+      <div style="margin-top:10px;font-weight:700">利用額を調整しますか？</div>
+      <div class="sub">${yen(amt)}を、これからの日の額から均等に減らします</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        ${o.restWeek.length ? `<button class="btn" style="flex:1;padding:10px" data-act="adjust" data-v="week">今週の残り${o.restWeek.length}日で<br><small style="font-weight:500">1日 −${yen(Math.ceil(amt / o.restWeek.length))}</small></button>` : ''}
+        ${o.nextWeek.length ? `<button class="btn" style="flex:1;padding:10px;background:var(--off)" data-act="adjust" data-v="next">来週${o.nextWeek.length}日で<br><small style="font-weight:500">1日 −${yen(Math.ceil(amt / o.nextWeek.length))}</small></button>` : ''}
+        <button class="btn" style="flex:0 0 auto;padding:10px 14px;background:var(--line);color:var(--text)" data-act="adjustskip">しない</button>
+      </div>` : '';
+  return `<div class="card" style="background:var(--danger-soft);padding:14px 16px">
+    <div style="font-weight:800">⚠️ 予定より使いすぎています</div>
+    ${o.week >= 1 ? `<div style="margin-top:6px">今週は予定より <b class="neg num">${yen(Math.round(o.week))}</b> 多く使っています</div>` : ''}
+    ${o.today >= 1 ? `<div>今日は予定より <b class="neg num">${yen(Math.round(o.today))}</b> 多く使っています</div>` : ''}
+    ${ask}${done}</div>`;
+}
 function vToday() {
   const t = todayKey();
   const c = compute(getPeriod(t));
@@ -346,6 +367,7 @@ function vToday() {
         <span>昨日（${dayLabel(c.days[i - 1].key)}） <b class="num ${c.days[i - 1].diff < 0 ? 'neg' : 'pos'}">${pm(Math.round(c.days[i - 1].diff))}</b></span>
         <span>昨日までの合計 <b class="num ${c.diffSum < 0 ? 'neg' : 'pos'}">${pm(Math.round(c.diffSum))}</b></span></div>` : ''}
     </div>
+    ${overCard(c)}
     ${c.short > 0.5 ? `<button class="banner" style="background:var(--danger-soft)" data-act="tab" data-v="plan">⚠️ ${c.fixed ? '休日に使えるお金がなくなり、平日の分まで' : S.plan.dayMode === 'amount' ? '期間のお金が' : '平日の予算を守ると、休日から引ききれず'}<b class="neg">${yen(Math.ceil(c.short))}</b>足りなくなる見込みです <span class="link">プランを見る ›</span></button>` : ''}
     ${tomorrow ? `<div class="card" style="padding:14px 16px">
       <div class="between" style="margin-bottom:10px"><h2>この先の予算</h2>
@@ -701,6 +723,14 @@ const ACT = {
     if (f && (!ui.sheet.amount || ui.sheet.prefilled)) { ui.sheet.amount = String(f.amount || ''); ui.sheet.prefilled = true; }
     renderSheet();
   },
+  adjust: v => {
+    const c = compute(getPeriod(todayKey())), o = overStatus(c); if (!o || o.pending < 1) return;
+    const days = v === 'week' ? o.restWeek : o.nextWeek; if (!days.length) return;
+    S.adjusts = (S.adjusts || []).concat({ id: Date.now(), from: o.wk, to: v, days, amount: Math.round(o.pending) });
+    save(); render();
+  },
+  adjustskip: () => { const o = overStatus(compute(getPeriod(todayKey()))); if (o) S.warnSkip = { wk: o.wk, amt: Math.round(o.pending) }; save(); render(); },
+  unadjust: () => { const wk = weekOf(todayKey()); S.adjusts = (S.adjusts || []).filter(a => a.from !== wk); save(); render(); },
   sextra: v => { ui.sheet.extraMode = v; renderSheet(); },
   key: v => { const s = ui.sheet; if (s.prefilled) { s.amount = ''; s.prefilled = false; }   // 自動で入れた額は、打ち始めたら置き換える
     const n = (s.amount === '0' ? '' : s.amount) + v; if (n.replace(/^0+/, '').length <= 9) s.amount = n.replace(/^0+/, ''); renderSheet(); },
