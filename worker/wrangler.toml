@@ -12,3 +12,7 @@ crons = ["*/15 * * * *"]
 [[kv_namespaces]]
 binding = "SUBS"
 id = "febdeb2ae4e949fe88c7cfafaa1cabbf"
+
+# ログを残す（送信結果の確認用。宛先のホスト名と結果コードだけ）
+[observability]
+enabled = true

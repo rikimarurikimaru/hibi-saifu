@@ -211,7 +211,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '4.7';
+const APP_VERSION = '4.8';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = 'https://hibi-saifu-push.hibisaifu-7k2m.workers.dev';
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
@@ -823,6 +823,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && to
 
 try { freezePast(); } catch {}
 render();
+// 通知がオンなら、開くたびに通知の登録をサーバーへ送り直す（宛先が変わった・消えたときに直る）
+if (S.notify.on && PUSH_SERVER && pushSupported() && Notification.permission === 'granted') syncPush().catch(() => {});
 saveForWorker();
 // 新しい版が公開されていたら取り込み、切り替わったら自動で読み込み直す
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

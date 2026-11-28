@@ -27,16 +27,19 @@ export default {
       if (!sub || typeof sub.endpoint !== 'string' || !sub.endpoint.startsWith('https://')) return new Response('bad sub', { status: 400, headers: cors });
       const rec = { endpoint: sub.endpoint, morning: validTime(body.morning), evening: validTime(body.evening) };
       await env.SUBS.put(await keyOf(sub.endpoint), JSON.stringify(rec));
+      console.log(JSON.stringify({ subscribe: true, host: new URL(sub.endpoint).host, morning: rec.morning, evening: rec.evening }));
       return new Response('ok', { headers: cors });
     }
     if (path === '/unsubscribe') {
       if (typeof body.endpoint === 'string') await env.SUBS.delete(await keyOf(body.endpoint));
+      console.log(JSON.stringify({ unsubscribe: true }));
       return new Response('ok', { headers: cors });
     }
     if (path === '/test') {
       const raw = typeof body.endpoint === 'string' ? await env.SUBS.get(await keyOf(body.endpoint)) : null;
       if (!raw) return new Response('not subscribed', { status: 404, headers: cors });
       const status = await sendPush(JSON.parse(raw).endpoint, env);
+      console.log(JSON.stringify({ test: true, status }));
       return new Response('sent ' + status, { status: status < 300 ? 200 : 502, headers: cors });
     }
     return new Response('not found', { status: 404, headers: cors });
@@ -55,6 +58,7 @@ export default {
         const rec = JSON.parse(raw);
         if (rec.morning !== slot && rec.evening !== slot) continue;
         const status = await sendPush(rec.endpoint, env);
+        console.log(JSON.stringify({ slot, host: new URL(rec.endpoint).host, status }));
         if (status === 404 || status === 410) await env.SUBS.delete(k.name);   // 購読が無効になっていたら消す
       }
       cursor = list.list_complete ? undefined : list.cursor;
