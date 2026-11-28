@@ -211,7 +211,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '4.3';
+const APP_VERSION = '4.4';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = '';   // サーバー公開後にURLを入れる（空のあいだは通知の設定を隠す）
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
@@ -408,14 +408,14 @@ function vHist() {
     const done = d.key < t, st = done || (d.key === t && d.spent) ? (d.over ? 'over' : 'ok') : '';
     return `<button class="${d.off ? 'offd' : ''} ${st} ${d.key === t ? 'today' : ''} ${ui.selDay === d.key ? 'sel' : ''}" data-act="hday" data-v="${d.key}">
       <span class="n">${P(d.key).getDate() === 1 || d.key === p.start ? (P(d.key).getMonth() + 1) + '/' : ''}${P(d.key).getDate()}</span>
-      <span class="a num">${d.spent ? fmt(d.spent) : ''}</span></button>`;
+      <span class="a num">${d.spent ? fmt(d.spent) : ''}</span>${d.outside ? `<span class="a num" style="font-size:8.5px">(${fmt(d.outside)})</span>` : ''}</button>`;
   }));
   const head = `<div class="card">
     <div class="pnav"><button data-act="hoff" data-v="-1">‹</button>
       <div style="text-align:center"><b>${monthName(p.start)}分</b><div class="sub">${md(p.start)} 〜 ${md(p.end)}</div></div>
       <button data-act="hoff" data-v="1" ${ui.hOff >= 0 ? 'disabled' : ''}>›</button></div>
     <div class="sum3"><div><div class="sub">生活費予算</div><div class="v num">${fmt(c.life)}</div></div>
-      <div><div class="sub">支出合計</div><div class="v num">${fmt(c.spent)}</div></div>
+      <div><div class="sub">支出合計</div><div class="v num">${fmt(c.spent)}</div>${c.outside ? `<div class="sub num">（生活費外 ${fmt(c.outside)}）</div>` : ''}</div>
       <div><div class="sub">残額</div><div class="v num ${c.left < 0 ? 'neg' : 'pos'}">${fmt(c.left)}</div></div></div>
   </div>
   <div class="seg" style="margin-bottom:14px"><button data-act="hview" data-v="list" class="${ui.hView === 'list' ? 'on' : ''}">履歴</button>
@@ -427,7 +427,7 @@ function vHist() {
       <div class="list" style="margin-top:6px">${monthList().map(r => `<div style="padding:10px 0">
         <div class="between"><b>${monthName(r.period.start)}分<span class="sub" style="font-weight:400"> ${md(r.period.start)}〜${md(r.period.end)}</span></b>
           <span class="badge ${r.ended ? 'on' : 'off'}">${r.ended ? '確定' : '今月'}</span></div>
-        <div class="between sub"><span>生活費予算 ${yen(r.life)}</span><span>支出合計 ${yen(r.spent)}（${pct(r.usage)}）</span></div>
+        <div class="between sub"><span>生活費予算 ${yen(r.life)}</span><span>支出合計 ${yen(r.spent)}（${pct(r.usage)}）${r.outside ? ` <span class="sub">（生活費外 ${fmt(r.outside)}）</span>` : ''}</span></div>
         <div class="between"><span>残額 <b class="num ${r.left < 0 ? 'neg' : 'pos'}">${yen(r.left)}</b></span><span class="sub">${r.extraFixed ? `生活費の外 ${yen(r.extraFixed)} · ` : ''}貯蓄可能額 ${yen(r.savable)}</span></div>
         ${payBox(r)}
       </div>`).join('')}</div></div>`;
@@ -472,12 +472,12 @@ function vHist() {
       ${S.cats.map(c => `<button class="chip ${ui.catF === c.id ? 'on' : ''}" data-act="hcat" data-v="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('')}</div>
     ${sel ? (() => { const sd = c.days.find(d => d.key === sel); return `<div class="card" id="dayCard">
       <div class="dayact"><div><b>${mdw(sel)}</b> <span class="badge ${sd.off ? 'off' : 'on'}" style="font-size:11px">${dayLabel(sel)}</span>
-        <div class="sub num">目標 ${yen(sd.budget)} · 支出 ${yen(sd.spent)}${sd.over ? ` · <b class="neg">${yen(sd.over)}オーバー</b>` : ''}</div></div>
+        <div class="sub num">目標 ${yen(sd.budget)} · 支出 ${yen(sd.spent)}${sd.outside ? `（生活費外 ${yen(sd.outside)}）` : ''}${sd.over ? ` · <b class="neg">${yen(sd.over)}オーバー</b>` : ''}</div></div>
         <button class="btn" data-act="addday" data-v="${sel}">＋ この日に記録</button></div>
       <div class="sub" style="margin-top:8px">記録をタップすると金額や日付を直せます · <button class="link" data-act="hday" data-v="${sel}">選択を解除</button></div></div>`; })() : ''}
     ${items.length ? items.map(({ d, its }) => `
       <div class="dayhead"><span>${mdw(d.key)} <span class="badge ${d.off ? 'off' : 'on'}" style="font-size:11px">${dayLabel(d.key)}</span></span>
-        <span class="s sub num">目標 ${fmt(d.budget)} / 支出 ${fmt(d.spent)}</span></div>
+        <span class="s sub num">目標 ${fmt(d.budget)} / 支出 ${fmt(d.spent)}${d.outside ? `（生活費外 ${fmt(d.outside)}）` : ''}</span></div>
       <div class="card" style="padding:4px 16px"><div class="list">${its.map(itemRow).join('')}</div></div>`).join('')
       : `<div class="empty">${sel ? 'この日の記録はまだありません' : '記録がありません'}</div>`}`;
 }

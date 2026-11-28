@@ -114,7 +114,7 @@ function compute(period) {
   const keys = range(period.start, period.end), n = keys.length;
   const days = keys.map(k => {
     const off = isOff(k);
-    return { key: k, off, budget: off ? p.holidayAmt : p.weekdayAmt, spent: 0, items: [] };
+    return { key: k, off, budget: off ? p.holidayAmt : p.weekdayAmt, spent: 0, outside: 0, items: [] };
   });
   const idxOf = {}; days.forEach((d, i) => idxOf[d.key] = i);
   let extraFixed = 0;
@@ -122,7 +122,7 @@ function compute(period) {
     const i = idxOf[it.date]; if (i === undefined) continue;
     const d = days[i]; d.items.push(it);
     const outside = (it.type === 'expense' && it.outside) || (it.type === 'fixed' && it.fix === 'once');
-    if (outside) { extraFixed += Math.round(+it.amount || 0); continue; }
+    if (outside) { const a = Math.round(+it.amount || 0); extraFixed += a; d.outside += a; continue; }   // その日の生活費の外の支出
     // 支出（前に「特別支出」で記録したものも支出として数える）。固定費の支払い・臨時収入は生活費に入れない
     if (it.type === 'expense' || it.type === 'special') d.spent += Math.round(+it.amount || 0);
   }
