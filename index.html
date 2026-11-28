@@ -211,7 +211,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '4.4';
+const APP_VERSION = '4.5';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = '';   // サーバー公開後にURLを入れる（空のあいだは通知の設定を隠す）
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
@@ -364,9 +364,9 @@ function vToday() {
       ${bar(c.spent, c.life, 'var(--accent)')}
       <div class="between" style="margin-top:8px">${kpi('生活費予算', yen(c.life))}${kpi('支出合計', yen(c.spent))}${kpi('使用率', pct(c.usage), c.left < 0 ? 'neg' : '')}</div>
       ${c.extraFixed ? `<div class="between" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><span>🧾 生活費の外の支出<div class="sub">貯蓄可能額から引いています</div></span><b class="num">−${yen(c.extraFixed)}</b></div>` : ''}
-      <div class="between" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><span>貯蓄可能額</span><b class="num ${c.savable < 0 ? 'neg' : 'pos'}">${yen(c.savable)}</b></div>
+      <div class="between" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><span>貯蓄可能額<div class="sub">予定 ${yen(c.savablePlan)} ${c.saved >= 0 ? '＋ 節約' : '− 使いすぎ'} ${yen(Math.abs(c.saved))}</div></span><b class="num ${c.savable < 0 ? 'neg' : 'pos'}" style="font-size:20px">${yen(c.savable)}</b></div>
     </div>
-    ${c.savable < 0 ? `<div class="banner" style="background:var(--danger-soft)">⚠️ この月の貯蓄可能額がマイナスです。収入・固定費・日次目標を見直してください。</div>` : ''}
+    ${c.savable < 0 ? `<div class="banner" style="background:var(--danger-soft)">⚠️ この月の貯蓄可能額がマイナスです。支出・目標・固定費を見直してください。</div>` : ''}
 
     ${strip.length ? `<div class="card" style="padding:14px 16px">
       <h2 style="margin-bottom:10px">この先の目標</h2>
@@ -428,7 +428,7 @@ function vHist() {
         <div class="between"><b>${monthName(r.period.start)}分<span class="sub" style="font-weight:400"> ${md(r.period.start)}〜${md(r.period.end)}</span></b>
           <span class="badge ${r.ended ? 'on' : 'off'}">${r.ended ? '確定' : '今月'}</span></div>
         <div class="between sub"><span>生活費予算 ${yen(r.life)}</span><span>支出合計 ${yen(r.spent)}（${pct(r.usage)}）${r.outside ? ` <span class="sub">（生活費外 ${fmt(r.outside)}）</span>` : ''}</span></div>
-        <div class="between"><span>残額 <b class="num ${r.left < 0 ? 'neg' : 'pos'}">${yen(r.left)}</b></span><span class="sub">${r.extraFixed ? `生活費の外 ${yen(r.extraFixed)} · ` : ''}貯蓄可能額 ${yen(r.savable)}</span></div>
+        <div class="between"><span>残額 <b class="num ${r.left < 0 ? 'neg' : 'pos'}">${yen(r.left)}</b></span><span class="sub">${r.extraFixed ? `生活費の外 ${yen(r.extraFixed)} · ` : ''}${r.ended ? '貯蓄できた額' : '貯蓄可能額'} <b class="${r.savable < 0 ? 'neg' : 'pos'}">${yen(r.savable)}</b>（節約 ${r.saved >= 0 ? '+' : '−'}${fmt(Math.abs(r.saved))}）</span></div>
         ${payBox(r)}
       </div>`).join('')}</div></div>`;
   }
@@ -503,7 +503,7 @@ function planFields(pl, prefix) {
     <div class="result" style="background:var(--bg)"><div class="sub">${monthName(c.period.start)}分の生活費予算（日次目標の合計）</div>
       <div class="v num" style="font-size:20px">${yen(life)}</div>
       <div class="sub">平日 ${yen(p.weekdayAmt)}×${c.nW}日 ＋ 土日祝 ${yen(p.holidayAmt)}×${c.nO}日</div></div>
-    <div class="result" style="${sv < 0 ? 'background:var(--danger-soft)' : ''}"><div class="sub">${monthName(c.period.start)}分の貯蓄可能額（総収入 − 固定費${c.extraFixed ? ` − 生活費の外の支出 ${yen(c.extraFixed)}` : ''} − 生活費予算）</div>
+    <div class="result" style="${sv < 0 ? 'background:var(--danger-soft)' : ''}"><div class="sub">${monthName(c.period.start)}分の予定の貯蓄可能額（総収入 − 固定費${c.extraFixed ? ` − 生活費の外の支出 ${yen(c.extraFixed)}` : ''} − 生活費予算）。目標より使わなかった分は、この額に足されます</div>
       <div class="v num ${sv < 0 ? 'neg' : ''}">${yen(sv)}</div>${sv < 0 ? '<div class="neg" style="font-weight:700">⚠️ マイナスになっています</div>' : ''}</div>`;
 }
 function vPlan() {
@@ -540,7 +540,7 @@ function vPlan() {
       <div class="sub" style="margin-top:10px">月ごとの設定は、その月だけに使います。翌月以降と通常の設定は変わりません。</div>
     </div>
     ${customList.length ? `<div class="section-label">月ごとの設定がある月</div><div class="card" style="padding:6px 16px"><div class="list">${customList.map(st => { const p = planFor(st); return `<button class="item" data-act="pmode" data-v="${st}"><span class="main"><div class="t">${monthName(st)}分</div>
-      <div class="s">平日 ${yen(p.weekdayAmt)} · 土日 ${yen(p.holidayAmt)} · 生活費予算 ${yen(compute(getPeriod(st)).life)} · 貯蓄可能額 ${yen(compute(getPeriod(st)).savable)}</div></span><span>›</span></button>`; }).join('')}</div></div>` : ''}`}`;
+      <div class="s">平日 ${yen(p.weekdayAmt)} · 土日 ${yen(p.holidayAmt)} · 生活費予算 ${yen(compute(getPeriod(st)).life)} · 予定の貯蓄可能額 ${yen(compute(getPeriod(st)).savablePlan)}</div></span><span>›</span></button>`; }).join('')}</div></div>` : ''}`}`;
 }
 
 /* ---------- 設定 ---------- */

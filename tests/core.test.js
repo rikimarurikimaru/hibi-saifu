@@ -30,13 +30,13 @@ test('生活費予算 = その月の日次目標の合計。貯蓄可能額 = �
   setup(); at('2026-12-01');
   let c = cur();
   assert.equal(c.life, 2000 * 22 + 4500 * 8);   // 11月分：80,000円
-  assert.equal(c.savable, 30000);
+  assert.equal(c.savablePlan, 30000);
   at('2027-01-05');                              // 12月分（年末年始の祝日あり）：平日19日・土日祝12日
   c = cur();
   assert.equal(c.life, 2000 * 19 + 4500 * 12);  // 92,000円
-  assert.equal(c.savable, 200000 - 90000 - 92000);
+  assert.equal(c.savablePlan, 200000 - 90000 - 92000);
   S.plan.weekdayAmt = 3000; S.plan.holidayAmt = 10000;
-  assert.ok(cur().savable < 0);
+  assert.ok(cur().savablePlan < 0);
 });
 
 test('予算管理期間は25日〜翌月24日（11月分・12月分・1月分）', () => {
@@ -142,9 +142,9 @@ test('月ごとの設定：その月だけ変わり、翌月以降と通常設�
   S.monthSettings['2027-01-25'] = { income: 220000, fixed: [{ id: 1, name: '家賃', amount: 65000 }], weekdayAmt: 1500, holidayAmt: 4000 };
   const j = compute(getPeriod('2027-01-30'));
   assert.equal(j.life, targetSum({ weekdayAmt: 1500, holidayAmt: 4000 }, j.period));
-  assert.deepEqual([j.plan.fixed, j.savable, day(j, '2027-02-01').budget], [65000, 220000 - 65000 - j.life, 1500]);
+  assert.deepEqual([j.plan.fixed, j.savablePlan, day(j, '2027-02-01').budget], [65000, 220000 - 65000 - j.life, 1500]);
   const f = compute(getPeriod('2027-03-01'));
-  assert.deepEqual([f.plan.fixed, day(f, '2027-03-01').budget, f.savable], [90000, 2000, 200000 - 90000 - f.life]);
+  assert.deepEqual([f.plan.fixed, day(f, '2027-03-01').budget, f.savablePlan], [90000, 2000, 200000 - 90000 - f.life]);
   assert.equal(S.plan.weekdayAmt, 2000);
 });
 
@@ -182,10 +182,10 @@ test('生活費の外の支出（前月のスマホ代 未払い分 12,000円）
   assert.equal(c.spent, 1500);
   assert.equal(c.left, 80000 - 1500);
   assert.equal(c.extraFixed, 12000);
-  assert.equal(c.savable, 30000 - 12000);
+  assert.equal(c.savablePlan, 30000 - 12000);
   // 決まった固定費の支払い記録は、設定で引いてあるので二重に引かない
   S.items.push({ id: 501, type: 'fixed', fix: 1, amount: 65000, date: '2026-12-02' });
-  assert.equal(cur().savable, 18000);
+  assert.equal(cur().savablePlan, 18000);
   // 翌月には影響しない
   assert.equal(compute(getPeriod('2027-01-05')).extraFixed, 0);
 });
@@ -196,6 +196,30 @@ test('生活費の外の支出も支払い方法の集計には入る。前の�
   const c = cur();
   assert.equal(c.spent, 0);
   assert.equal(c.outside, 11000);
-  assert.equal(c.savable, 30000 - 11000);
+  assert.equal(c.savablePlan, 30000 - 11000);
   assert.equal(payTotals(c).by.cash, 8000);
+});
+
+test('目標より使わなかった分は、日が終わると貯蓄可能額に足される（使いすぎは、その場で引く）', () => {
+  // 11/30(月)〜。11/25〜29 は記録どおり目標ちょうど使った
+  const full = [exp('2026-11-25', 2000), exp('2026-11-26', 2000), exp('2026-11-27', 2000), exp('2026-11-28', 4500), exp('2026-11-29', 4500)];
+  setup([...full, exp('2026-11-30', 1200)]); at('2026-11-30');
+  let c = cur();
+  assert.equal(c.saved, 0);                    // 今日の使い残し 800円 は、まだ足さない
+  assert.equal(c.savable, 30000);
+  at('2026-12-01');
+  c = cur();
+  assert.equal(c.saved, 800);                  // 日が終わったので足す
+  assert.equal(c.savable, 30800);
+  S.items.push(exp('2026-12-01', 3000));       // 今日 1,000円オーバー → すぐ引く
+  c = cur();
+  assert.equal(c.saved, -200);
+  assert.equal(c.savable, 29800);
+});
+
+test('月末の貯蓄可能額 = 総収入 − 固定費 − 生活費の外 − 実際の支出（実際に残るお金と同じ）', () => {
+  setup([exp('2026-12-01', 50000), { ...exp('2026-12-02', 5000), outside: true }]); at('2027-01-05');
+  const c = compute(getPeriod('2026-12-01'));
+  assert.ok(c.ended);
+  assert.equal(c.savable, 200000 - 90000 - 5000 - 50000);
 });

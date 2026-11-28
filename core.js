@@ -76,7 +76,9 @@ function shiftPeriod(p, n) {
              週間残額 = 週間予算 − その週の支出
      月次 … 生活費予算 = その月の日次目標の合計（平日目標×平日数 ＋ 土日目標×土日数。月ごとに変わる）
              月間残額 = 生活費予算 − 月の支出合計（実際の支出だけで計算）
-   貯蓄可能額 = 総収入 − 固定費合計 − 今回だけの支払い − 生活費予算（表示するだけ。月ごとに変わる）
+   貯蓄可能額 = 予定（総収入 − 固定費合計 − 生活費の外の支出 − 生活費予算）＋ 節約した分
+     節約した分 = 終わった日の（目標 − 支出）の合計。今日以降は、目標を超えた分だけをすぐ引く（使い残しは日が終わってから足す）
+     → 月末には 総収入 − 固定費 − 生活費の外の支出 − 実際の支出 になる（実際に残るお金と同じ）
    「生活費の外」にした支出（outside: true。服・家電・前月の未払い分など、たまの大きい出費）は
    日・週・月の生活費に入れず、その月の貯蓄可能額から引く。カテゴリー・支払い方法の集計には入る */
 
@@ -151,7 +153,9 @@ function compute(period) {
     week: todayIdx >= 0 && todayIdx < n ? weeks[days[todayIdx].week] : null,
     life, spent, left: life - spent, usage: life > 0 ? spent / life : 0,
     extraFixed, outside: extraFixed,                    // 生活費の外の支出
-    savable: p.income - p.fixed - extraFixed - life,    // 貯蓄可能額
+    savablePlan: p.income - p.fixed - extraFixed - life,                 // 予定の貯蓄可能額
+    saved: days.reduce((s, d, i) => s + (i < todayIdx ? d.diff : Math.min(0, d.diff)), 0),   // 節約した分（−なら使いすぎ）
+    get savable() { return this.savablePlan + this.saved; },              // 貯蓄可能額
     targetSum: life,
     nW: days.filter(d => !d.off).length, nO: days.filter(d => d.off).length,
     ended: todayIdx >= n,
