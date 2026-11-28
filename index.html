@@ -24,7 +24,8 @@
     --accent:#5fb7a2; --accent-soft:#1f3631; --off:#f0a35a; --off-soft:#3a2b1c;
     --danger:#f07a66; --danger-soft:#3b211d; --key:#262a2a; --shadow:none; }
 }
-* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
+button { -webkit-user-select:none; user-select:none; }
 html,body { margin:0; background:var(--bg); color:var(--text); }
 body { font-family:-apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", system-ui, sans-serif;
   font-size:15px; line-height:1.5; -webkit-font-smoothing:antialiased; overscroll-behavior-y:none; }
@@ -173,9 +174,13 @@ input[type=range] { width:100%; accent-color:var(--off); }
 .opt .s { font-size:13px; color:var(--muted); }
 
 /* シート */
-.overlay { position:fixed; inset:0; background:rgba(0,0,0,.35); z-index:20; animation:fade .2s; }
+.overlay { position:fixed; inset:0; background:rgba(0,0,0,.35); z-index:20; }
 .panel { position:fixed; left:0; right:0; bottom:0; z-index:21; max-width:520px; margin:0 auto; background:var(--bg);
-  border-radius:26px 26px 0 0; padding:10px 16px calc(env(safe-area-inset-bottom) + 14px); max-height:96vh; overflow-y:auto; animation:up .25s ease-out; }
+  border-radius:26px 26px 0 0; padding:10px 16px calc(env(safe-area-inset-bottom) + 14px); max-height:96vh; overflow-y:auto; }
+.overlay.anim { animation:fade .2s; }
+.panel.anim { animation:up .25s ease-out; }
+.dayact { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.dayact .btn { width:auto; padding:10px 16px; font-size:15px; }
 .panel .grab { width:40px; height:5px; border-radius:3px; background:var(--line); margin:0 auto 10px; }
 @keyframes up { from { transform:translateY(100%); } }
 @keyframes fade { from { opacity:0; } }
@@ -508,12 +513,16 @@ function vHist() {
       <div class="legend"><span><i style="background:var(--accent-soft)"></i>予算内</span><span><i style="background:var(--danger-soft)"></i>超えた</span><span><i style="background:var(--off)"></i>休日</span></div></div>
     <div class="chips"><button class="chip ${!ui.catF ? 'on' : ''}" data-act="hcat" data-v="">すべて</button>
       ${S.cats.map(c => `<button class="chip ${ui.catF === c.id ? 'on' : ''}" data-act="hcat" data-v="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('')}</div>
-    ${sel ? `<div class="sub" style="margin:0 6px">${mdw(sel)}だけ表示中 · <button class="link" data-act="hday" data-v="${sel}">解除</button></div>` : ''}
+    ${sel ? (() => { const sd = c.days.find(d => d.key === sel); return `<div class="card" id="dayCard">
+      <div class="dayact"><div><b>${mdw(sel)}</b> <span class="badge ${sd.off ? 'off' : 'on'}" style="font-size:11px">${dayLabel(sel)}</span>
+        <div class="sub num">予算 ${yen(Math.floor(sd.allow))} · 使った ${yen(sd.spent)}</div></div>
+        <button class="btn" data-act="addday" data-v="${sel}">＋ この日に記録</button></div>
+      <div class="sub" style="margin-top:8px">記録をタップすると金額や日付を直せます · <button class="link" data-act="hday" data-v="${sel}">選択を解除</button></div></div>`; })() : ''}
     ${items.length ? items.map(({ d, its }) => `
       <div class="dayhead"><span>${mdw(d.key)} <span class="badge ${d.off ? 'off' : 'on'}" style="font-size:11px">${dayLabel(d.key)}</span></span>
         <span class="s sub num">予算 ${fmt(d.allow)} / 使った ${fmt(d.spent)}</span></div>
       <div class="card" style="padding:4px 16px"><div class="list">${its.map(itemRow).join('')}</div></div>`).join('')
-      : '<div class="empty">記録がありません</div>'}`;
+      : `<div class="empty">${sel ? 'この日の記録はまだありません' : '記録がありません'}</div>`}`;
 }
 
 function vPlan() {
@@ -614,11 +623,13 @@ function vSet() {
 function openSheet(opts) {
   const t = todayKey();
   ui.sheet = { id: null, type: 'expense', amount: '', cat: S.cats[0]?.id, memo: '', date: t, extraMode: 'spread', ...opts };
-  renderSheet();
+  renderSheet(true);
 }
-function renderSheet() {
+function renderSheet(first = false) {
   const s = ui.sheet;
   if (!s) { $('#sheet').innerHTML = ''; return; }
+  // 描き直してもスクロール位置が飛ばないように覚えておく
+  const keepCat = $('#sheet .catpick')?.scrollLeft || 0, keepPanel = $('#sheet .panel')?.scrollTop || 0;
   const amt = +s.amount || 0;
   const exp = s.type === 'expense';
   let hint = '';
@@ -629,8 +640,8 @@ function renderSheet() {
       hint = `${s.date === todayKey() ? '今日' : md(s.date)}あと <b class="${left < 0 ? 'neg' : ''}">${yen(Math.floor(left))}</b>`; }
   }
   const cat = catOf(s.cat);
-  $('#sheet').innerHTML = `<div class="overlay" data-act="close"></div>
-  <div class="panel" role="dialog" aria-label="記録">
+  $('#sheet').innerHTML = `<div class="overlay ${first ? 'anim' : ''}" data-act="close"></div>
+  <div class="panel ${first ? 'anim' : ''}" role="dialog" aria-label="記録">
     <div class="grab"></div>
     <div class="sheet-head"><div class="seg" style="width:220px"><button data-act="stype" data-v="expense" class="${exp ? 'on' : ''}">支出</button>
       <button data-act="stype" data-v="extra" class="${!exp ? 'on' : ''}">臨時収入</button></div>
@@ -647,6 +658,9 @@ function renderSheet() {
     <button class="btn" data-act="ssave" ${amt ? '' : 'disabled'}>✓ ${exp ? esc(cat.name) + 'に' : '臨時収入を'}${s.id ? '更新' : '記録'}</button>
     ${s.id ? '<button class="btn danger" style="margin-top:8px" data-act="sdel">この記録を削除</button>' : ''}
   </div>`;
+  if ($('#sheet .catpick')) $('#sheet .catpick').scrollLeft = keepCat;
+  $('#sheet .panel').scrollTop = keepPanel;
+  if (first) $('#sheet .catpick .on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   $('#memoIn').oninput = e => s.memo = e.target.value;
   $('#dateIn').onchange = e => { if (e.target.value) { s.date = e.target.value; renderSheet(); } };
 }
@@ -661,7 +675,8 @@ function download(name, text, mime) {
 }
 const ACT = {
   tab: v => { ui.tab = v; render(); window.scrollTo(0, 0); },
-  add: v => openSheet(v ? { cat: v } : {}),
+  add: v => openSheet({ ...(v ? { cat: v } : {}), ...(ui.tab === 'hist' && ui.selDay ? { date: ui.selDay } : {}) }),
+  addday: v => openSheet({ date: v }),
   edit: v => { const it = S.items.find(x => x.id === +v); if (it) openSheet({ ...it, amount: String(it.amount) }); },
   close: closeSheet,
   stype: v => { ui.sheet.type = v; renderSheet(); },
@@ -679,7 +694,7 @@ const ACT = {
   sdel: () => { if (!confirm('この記録を削除しますか？')) return; S.items = S.items.filter(x => x.id !== ui.sheet.id); save(); closeSheet(); render(); },
   hoff: v => { ui.hOff = Math.min(0, ui.hOff + +v); ui.selDay = null; render(); },
   hview: v => { ui.hView = v; render(); },
-  hday: v => { ui.selDay = ui.selDay === v ? null : v; render(); },
+  hday: v => { ui.selDay = ui.selDay === v ? null : v; render(); $('#dayCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
   hcat: v => { ui.catF = v || null; render(); },
   set: (v, el) => { S.plan[el.dataset.k] = v; S.setup = true; save(); render(); },
   payday: v => { S.plan.payday = clamp(S.plan.payday + +v, 1, 31); S.setup = true; save(); render(); },
