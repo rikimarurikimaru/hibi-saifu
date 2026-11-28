@@ -211,7 +211,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '2.0';
+const APP_VERSION = '2.1';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = '';   // サーバー公開後にURLを入れる（空のあいだは通知の設定を隠す）
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
@@ -517,7 +517,7 @@ function vPlan() {
     </div>` : `
     <div class="section-label">余ったら</div>
     <div class="card" style="padding-top:8px">
-      ${pl.dayMode === 'amount' ? `<div class="sub" style="margin:4px 0 6px">平日は同じ週の平日、休日は同じ週の休日の中で調整します（週は月〜日）。週の最後の日の分は、期間の残りで調整します。</div>` : ''}
+      ${pl.dayMode === 'amount' ? `<div class="sub" style="margin:4px 0 6px">平日は同じ週の平日、休日は同じ週の休日の中で調整します（週は月〜日）。その週で引ききれない使いすぎは、次の週の全部の日（平日・休日とも）から均等に引きます。週の最後に余った分は、期間の残りに足します。</div>` : ''}
       ${opt('surplus', 'next', '明日に足す', pl.dayMode === 'amount' ? '余った分を、同じ週の次の平日（休日なら次の休日）に足します。' : '余った分だけ、次の日の予算が増えます。')}
       ${opt('surplus', 'spread', '残りの日に分ける', pl.dayMode === 'amount' ? '余った分を、同じ週の残りの平日（休日なら休日）に分けて足します。' : '余った分を、残りの日に平日・休日の比率で足します。')}
       ${opt('surplus', 'save', '貯金する', '余った分は貯金へ。次の日はいつもの予算から始めます。')}

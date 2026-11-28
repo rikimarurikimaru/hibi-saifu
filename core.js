@@ -176,7 +176,11 @@ function compute(period) {
       if (to.length && rule === 'next') adj[days.indexOf(to[0])] += r;
       else if (to.length && tot) to.forEach(x => adj[days.indexOf(x)] += r * x.w / tot);
       else if (r > 0) buffer += r;                   // 週の終わりに余った分は、期間の残りとして手元に残る
-      else short += fromBuffer(-r);                  // 週の中で引ききれない使いすぎは、期間の残りから引く
+      else {                                         // 週の中で引ききれない使いすぎは、次の週の全部の日から均等に引く
+        const nw = days.filter(x => weekOf(x.key) === addDays(weekOf(d.key), 7));
+        if (nw.length) nw.forEach(x => adj[days.indexOf(x)] += r / nw.length);
+        else short += fromBuffer(-r);                // 次の週が期間にないときは、期間の残りから引く
+      }
       return;
     }
     const rule = r > 0 ? pl.surplus : pl.deficit;
