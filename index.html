@@ -211,14 +211,14 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '3.0';
+const APP_VERSION = '3.1';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = '';   // サーバー公開後にURLを入れる（空のあいだは通知の設定を隠す）
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
 /* ========== データ ========== */
 const KEY = 'hibi-saifu.v1';
 const DEFAULT = () => ({
-  v: 2, setup: false, items: [], overrides: [], history: {}, recalcSkip: null,
+  v: 3, setup: false, items: [], overrides: [], history: {}, recalcSkip: null, budgetLog: [], closings: {},
   notify: { on: false, mOn: true, morning: '07:30', eOn: true, evening: '21:00', over: true },
   cats: [
     { id: 'food', icon: '🍙', name: '食費' }, { id: 'daily', icon: '🧴', name: '日用品' },
@@ -241,7 +241,7 @@ function normalize(d) {
   const plan = { ...def.plan, ...d.plan };
   OLD_PLAN_KEYS.forEach(k => delete plan[k]);
   const out = { ...def, ...d, plan, notify: { ...def.notify, ...(d.notify || {}) },
-                overrides: d.overrides || [], history: d.history || {} };
+                overrides: d.overrides || [], history: d.history || {}, budgetLog: d.budgetLog || [], closings: d.closings || {} };
   delete out.adjusts; delete out.warnSkip;
   return out;
 }
@@ -254,6 +254,7 @@ function load() {
 }
 let storageOk = true;
 function save() {
+  try { freezePast(); closeMonths(); } catch {}
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch { if (storageOk) { storageOk = false; alert('この環境ではデータを保存できません（閉じると消えます）'); } }
   saveForWorker();
@@ -274,6 +275,15 @@ function freezePast() {
   const curStart = getPeriod(todayKey()).start;
   for (let p = getPeriod(first); p.start < curStart; p = shiftPeriod(p, 1))
     if (!S.history[p.start]) S.history[p.start] = planFor(p.start);
+}
+function closeMonths() {
+  if (!S.items.length) return;
+  const first = S.items.reduce((m, i) => i.date < m ? i.date : m, S.items[0].date);
+  const curStart = getPeriod(todayKey()).start;
+  for (let p = getPeriod(first); p.start < curStart; p = shiftPeriod(p, 1)) {
+    const prev = S.closings[p.start];
+    S.closings[p.start] = { ...monthSummary(compute(p)), closedAt: prev ? prev.closedAt : Date.now() };
+  }
 }
 const fixedName = id => { const f = S.plan.fixed.find(x => String(x.id) === String(id)); return f ? (f.name || '固定費') : '固定費'; };
 const catOf = id =>S.cats.find(c => c.id === id) || { id, icon: '❔', name: '(削除したカテゴリ)' };
@@ -303,7 +313,8 @@ function itemRow(it) {
   const c = exp || sp ? catOf(it.cat) : fix ? { icon: '🏠', name: fixedName(it.fix) } : { icon: '✨', name: '臨時収入' };
   const time = it.ts ? new Date(it.ts).toTimeString().slice(0, 5) : '';
   const note = exp ? '' : sp ? '⚡特別支出' : fix ? '固定費・予算から引かない' : '余裕資金に入る';
-  const sub = [time, note, it.memo].filter(Boolean).map(esc).join(' · ');
+  const pay = exp || sp ? payOf(it.pay).short : '';
+  const sub = [time, pay, note, it.memo].filter(Boolean).map(esc).join(' · ');
   return `<button class="item" data-act="edit" data-v="${it.id}">
     <span class="ic">${c.icon}</span>
     <span class="main"><div class="t">${esc(c.name)}</div><div class="s">${sub || '&nbsp;'}</div></span>
@@ -312,26 +323,27 @@ function itemRow(it) {
 
 const pm = n => (n > 0 ? '+' : n < 0 ? '−' : '±') + fmt(Math.abs(n)) + '円';   // ±表示
 
-// 予算の再計算（残りの日の予算に通常生活費が足りないときだけ出す）
+// 予算の再計算（残りの日の目安に月間生活費が足りないときだけ出す）
 function recalcCard(c) {
-  const undo = c.overridden ? `<div class="sub" style="margin-top:8px">この期間は予算を再計算しています · <button class="link" data-act="recalcundo">元に戻す</button></div>` : '';
+  const undo = c.overridden ? `<div class="sub" style="margin-top:8px">この月は今後の目安を再計算しています · <button class="link" data-act="recalcundo">元に戻す</button></div>` : '';
   const need = Math.round(c.need);
   const skipped = S.recalcSkip && S.recalcSkip.start === c.period.start && S.recalcSkip.need >= need;
   if (need < 1 || c.ended) return undo ? `<div class="card" style="padding:12px 16px">${undo}</div>` : '';
-  if (skipped) return `<button class="banner" style="background:var(--danger-soft)" data-act="recalcshow">⚠️ 通常生活費が <b class="neg">${yen(need)}</b> 足りません <span class="link">見直す ›</span></button>`;
+  if (skipped) return `<button class="banner" style="background:var(--danger-soft)" data-act="recalcshow">⚠️ 月間生活費が残りの日の目安より <b class="neg">${yen(need)}</b> 足りません <span class="link">見直す ›</span></button>`;
   const r = recalcPlan(c, 'ratio'), e = recalcPlan(c, 'even');
+  const wk = r => `今週の予算 ${yen(r.weekBefore)} → <b class="num">${yen(r.weekAfter)}</b>`;
   const opts = r && r.money > 0 ? `
     <div style="display:grid;gap:8px;margin-top:10px">
-      <button class="opt" data-act="recalc" data-v="ratio" style="margin:0;background:var(--card)"><span><div class="t">通常モード</div>
-        <div class="s">平日 <b class="num">${yen(r.weekday ?? 0)}</b> ・ 休日 <b class="num">${yen(r.holiday ?? 0)}</b>（比率そのまま・残り${r.days}日）</div></span></button>
-      <button class="opt" data-act="recalc" data-v="even" style="margin:0;background:var(--card)"><span><div class="t">節約モード</div>
-        <div class="s">毎日 <b class="num">${yen(Math.min(...Object.values(e.map)))}</b>（残り${e.days}日で均等）</div></span></button>
+      <button class="opt" data-act="recalc" data-v="ratio" style="margin:0;background:var(--card)"><span><div class="t">通常モード（比率を保つ）</div>
+        <div class="s">今後の目安：平日 <b class="num">${yen(r.weekday ?? 0)}</b> ・ 土日 <b class="num">${yen(r.holiday ?? 0)}</b><br>${wk(r)}</div></span></button>
+      <button class="opt" data-act="recalc" data-v="even" style="margin:0;background:var(--card)"><span><div class="t">節約モード（均等）</div>
+        <div class="s">今後の目安：毎日 <b class="num">${yen(Math.min(...Object.values(e.map)))}</b><br>${wk(e)}</div></span></button>
     </div>
-    <div class="sub" style="margin-top:6px">タップすると今日からの予算に適用します（あとで元に戻せます）</div>` : '';
+    <div class="sub" style="margin-top:6px">明日から${md(c.period.end)}まで（${r.days}日）の目安だけを変えます。過去の目安と支出の記録は変わりません。タップで適用します。</div>` : '';
   const short = r && r.short > 0 ? `<div style="margin-top:8px">再計算しても <b class="neg">${yen(r.short)}</b> 足りません。貯金見込みは <b class="${r.savingForecast < c.savingTarget ? 'neg' : ''}">${yen(r.savingForecast)}</b> になります。</div>` : '';
   return `<div class="card" style="background:var(--danger-soft);padding:14px 16px">
-    <div style="font-weight:800">⚠️ 予算の見直しをおすすめします</div>
-    <div style="margin-top:6px">残り${c.n - Math.max(0, c.todayIdx)}日の予算に対して、通常生活費が <b class="neg num">${yen(need)}</b> 足りません。</div>
+    <div style="font-weight:800">⚠️ 今後の予算の見直しを提案します</div>
+    <div style="margin-top:6px">月間生活費の残りが、残り${c.n - Math.max(0, c.todayIdx)}日の目安の合計より <b class="neg num">${yen(need)}</b> 足りません。</div>
     <div class="sub">このままだと貯金見込みは ${yen(c.savingForecast)}（目標 ${yen(c.savingTarget)}）</div>
     ${opts}${short}
     <button class="link" style="margin-top:10px" data-act="recalcskip">あとで</button>${undo}</div>`;
@@ -342,16 +354,17 @@ function moneyRow(label, v, cls = '', sub = '') {
 function vToday() {
   const t = todayKey();
   const c = compute(getPeriod(t));
-  const i = c.todayIdx, d = c.days[i];
-  const left = d.budget - d.spent;
+  const i = c.todayIdx, d = c.days[i], w = c.week;
+  const left = d.budget - d.spent, over = left < 0;
   const ratio = d.budget > 0 ? clamp(left / d.budget, 0, 1) : 0;
   const R = 36, C = 2 * Math.PI * R;
-  const ringColor = left < 0 ? 'var(--danger)' : (d.off ? 'var(--off)' : 'var(--accent)');
+  const ringColor = over ? 'var(--danger)' : (d.off ? 'var(--off)' : 'var(--accent)');
   const tomorrow = c.days[i + 1];
   const todays = S.items.filter(x => x.date === t).sort((a, b) => b.ts - a.ts);
   const strip = c.days.slice(i, ui.stripAll ? c.n : i + 7);
   const rest = c.days.slice(i);
-  const forecastCls = c.savingForecast < c.savingTarget ? 'neg' : 'pos';
+  const wRatio = w.budget > 0 ? clamp(w.spent / w.budget, 0, 1) : 1;
+  const gap = c.savingForecast - c.savingTarget;
   return `
     ${!S.setup ? `<button class="banner" data-act="tab" data-v="plan">👋 はじめに<b>プラン</b>で月給・固定費・貯金目標を確認しましょう <span class="link">確認する ›</span></button>` : ''}
     <div class="between" style="margin:6px 4px 12px">
@@ -359,48 +372,57 @@ function vToday() {
       <div class="sub">${md(c.period.start)} 〜 ${md(c.period.end)} · 残り${c.n - i}日</div></div>
       <span class="badge ${d.off ? 'off' : 'on'}">${dayLabel(t)}</span>
     </div>
-    <div class="card hero">
+    <div class="card hero" style="${over ? 'outline:2px solid var(--danger);outline-offset:-2px' : ''}">
       <div class="top">
         <div>
-          <div class="label">今日の残り予算</div>
-          <div class="big num ${left < 0 ? 'neg' : ''}">${left < 0 ? '−' : ''}${fmt(Math.abs(left))}<small>円</small></div>
+          <div class="label">${over ? '⚠️ 今日の目安を超過' : '今日の残り'}</div>
+          <div class="big num ${over ? 'neg' : ''}">${over ? '+' : ''}${fmt(Math.abs(left))}<small>円${over ? ' 超過' : ''}</small></div>
         </div>
         <svg class="ring" viewBox="0 0 88 88"><circle class="bgc" cx="44" cy="44" r="${R}"/>
           <circle cx="44" cy="44" r="${R}" stroke="${ringColor}" stroke-linecap="round"
-            stroke-dasharray="${C * ratio} ${C}" transform="rotate(-90 44 44)"/>
-          <text x="44" y="50" text-anchor="middle" font-size="16" font-weight="700" fill="currentColor">${Math.round(ratio * 100)}%</text></svg>
+            stroke-dasharray="${C * (over ? 1 : ratio)} ${C}" transform="rotate(-90 44 44)"/>
+          <text x="44" y="50" text-anchor="middle" font-size="16" font-weight="700" fill="currentColor">${d.budget > 0 ? Math.round(d.spent / d.budget * 100) : 0}%</text></svg>
       </div>
       <div class="meta">
-        <div>今日の予算<br><b class="num">${yen(d.budget)}</b></div>
-        <div>今日の支出<br><b class="num">${yen(d.spent)}</b></div>
-        <div>余裕資金<br><b class="num pos">${yen(c.buffer)}</b></div>
+        <div>今日の目安<br><b class="num">${yen(d.budget)}</b></div>
+        <div>今日の使用額<br><b class="num ${over ? 'neg' : ''}">${yen(d.spent)}</b></div>
       </div>
-      ${left < 0 ? `<div class="sub" style="margin-top:10px">使いすぎた ${yen(-left)} は余裕資金から補います${c.raw < 0 ? '（足りない分は貯金見込みが減ります）' : ''}</div>` : ''}
+      ${over ? `<div style="margin-top:10px;font-weight:700" class="neg">今日の目安 ${yen(d.budget)} を ${yen(-left)} 超えています。</div>
+        <div class="sub">超過分は余裕資金から差し引かれます${c.raw < 0 ? '。余裕資金が足りない分は貯金見込みが減っています' : ''}。</div>` : ''}
     </div>
-    ${recalcCard(c)}
+    <div class="card" style="padding:16px 18px">
+      <div class="between"><h2>今週の予算</h2><span class="sub">${md(w.start)}〜${md(w.end)}${w.partial ? '（月の境目で区切った週）' : ''}</span></div>
+      <div class="flowbar" style="margin:10px 0 8px"><div style="width:${wRatio * 100}%;background:${w.left < 0 ? 'var(--danger)' : 'var(--accent)'}"></div></div>
+      <div class="between" style="text-align:center">
+        <div><div class="sub">週間予算</div><b class="num">${yen(w.budget)}</b></div>
+        <div><div class="sub">使用額</div><b class="num">${yen(w.spent)}</b></div>
+        <div><div class="sub">残額（残り${w.daysLeft}日）</div><b class="num ${w.left < 0 ? 'neg' : 'pos'}">${w.left < 0 ? '−' : ''}${yen(Math.abs(w.left))}</b></div>
+      </div>
+      ${w.left < 0 ? `<div class="neg" style="margin-top:8px;font-weight:700">今週の予算を ${yen(-w.left)} 超えています。</div>` : ''}
+    </div>
     <div class="card">
       <h2>今月のお金</h2>
       <div class="list">
-        ${moneyRow('通常生活費の予算', yen(c.life + c.extras), '', c.extras ? `臨時収入 +${fmt(c.extras)}円を含む` : '')}
-        ${moneyRow('使った額', yen(c.normalSpent))}
-        ${moneyRow('通常生活費の残高', yen(c.normalLeft), c.normalLeft < 0 ? 'neg' : '')}
+        ${moneyRow('月間生活費の残高', yen(c.normalLeft), c.normalLeft < 0 ? 'neg' : '', `予算 ${yen(c.life + c.extras)} − 使用額 ${yen(c.normalSpent)}`)}
+        ${moneyRow('余裕資金', yen(c.buffer), 'pos', '目安より少なく使った分（予算上の残高。銀行残高とは別）')}
         ${c.specialSpent ? moneyRow('⚡ 特別支出', yen(c.specialSpent), '', '余裕資金 → 貯金見込みの順に払います') : ''}
-        ${moneyRow('余裕資金', yen(c.buffer), 'pos', '節約した分。月末に追加貯金になります')}
-        ${moneyRow('貯金目標', yen(c.savingTarget))}
-        ${moneyRow('貯金見込み', yen(c.savingForecast), forecastCls, c.savingForecast >= c.savingTarget ? `目標より +${fmt(c.savingForecast - c.savingTarget)}円` : `目標まで あと${fmt(c.savingTarget - c.savingForecast)}円`)}
+        ${moneyRow('月末の貯金見込み', yen(c.savingForecast), gap < 0 ? 'neg' : 'pos')}
+        ${moneyRow(`貯金目標 ${yen(c.savingTarget)}`, gap >= 0 ? '✓ 達成見込み' : `あと ${yen(-gap)}`, gap < 0 ? 'neg' : 'pos', gap > 0 ? `目標より +${fmt(gap)}円` : '')}
       </div>
     </div>
+    ${gap < 0 ? `<div class="banner" style="background:var(--danger-soft)">⚠️ 貯金見込みが目標の ${yen(c.savingTarget)} を <b class="neg">${yen(-gap)}</b> 下回っています。</div>` : ''}
+    ${recalcCard(c)}
     ${tomorrow ? `<div class="card" style="padding:14px 16px">
-      <div class="between" style="margin-bottom:10px"><h2>この先の予算</h2>
+      <div class="between" style="margin-bottom:10px"><h2>この先の目安</h2>
       <span class="sub">明日（${dayLabel(tomorrow.key)}）<b class="num" style="color:var(--text)">${yen(tomorrow.budget)}</b></span></div>
       <div class="strip">${strip.map((x, j) => `<div class="d ${x.off ? 'off' : ''} ${j === 0 ? 'today' : ''}">
         <div class="w">${WD[P(x.key).getDay()]}</div><div class="n">${P(x.key).getDate() === 1 ? (P(x.key).getMonth() + 1) + '/' : ''}${P(x.key).getDate()}</div>
-        <div class="a num ${x.off ? 'offc' : 'pos'}">${fmt(j === 0 ? x.budget - x.spent : x.budget)}</div></div>`).join('')}</div>
+        <div class="a num ${x.off ? 'offc' : 'pos'}">${fmt(x.budget)}</div></div>`).join('')}</div>
       ${ui.stripAll ? `<div class="between sub" style="margin-top:12px">
         <span>平日 ${rest.filter(x => !x.off).length}日</span><span>休日 ${rest.filter(x => x.off).length}日</span>
         <span>合計 <b class="num">${yen(c.restBudget)}</b></span></div>` : ''}
       ${rest.length > 7 ? `<button class="link" data-act="stripall" style="display:block;width:100%;text-align:center;padding-top:12px">${ui.stripAll ? '閉じる ▴' : `${md(c.period.end)}まで全部見る（あと${rest.length - 7}日） ▾`}</button>` : ''}
-    </div>` : `<div class="card"><h2>今日が期間の最終日</h2><div class="sub">明日から新しい月の予算が始まります</div></div>`}
+    </div>` : `<div class="card"><h2>今日が月の最終日</h2><div class="sub">明日から新しい月の予算が始まります</div></div>`}
     <div class="section-label">すぐ記録</div>
     <div class="quick">${S.cats.slice(0, 8).map(c => `<button data-act="add" data-v="${c.id}"><span class="e">${c.icon}</span><span class="n">${esc(c.name)}</span></button>`).join('')}</div>
     <div class="section-label">今日の記録</div>
@@ -444,12 +466,23 @@ function vHist() {
   if (ui.hView === 'month') {
     const reps = monthReports();
     return head + `<div class="card"><h2>月ごとのまとめ</h2><div class="sub">貯金 = 月給 − 固定費 − 通常支出 − 特別支出（終わった月は実績）</div>
-      <div class="list" style="margin-top:6px">${reps.map(r => `<div style="padding:10px 0">
-        <div class="between"><b>${md(r.period.start)} 〜 ${md(r.period.end)}</b><span class="badge ${r.ended ? 'on' : 'off'}">${r.ended ? '実績' : '見込み'}</span></div>
+      <div class="list" style="margin-top:6px">${reps.map(r => { const pt = payTotals(r), cl = S.closings[r.period.start]; return `<div style="padding:10px 0">
+        <div class="between"><b>${md(r.period.start)} 〜 ${md(r.period.end)}</b><span class="badge ${r.ended ? 'on' : 'off'}">${r.ended ? (r.savingForecast >= r.savingTarget ? '確定・目標達成' : '確定・目標未達') : '見込み'}</span></div>
         <div class="between sub"><span>通常支出 ${yen(r.normalSpent)}</span><span>特別支出 ${yen(r.specialSpent)}</span></div>
         <div class="between"><span class="sub">合計支出 ${yen(r.normalSpent + r.specialSpent)}</span>
           <span>貯金 <b class="num ${r.savingForecast < r.savingTarget ? 'neg' : 'pos'}">${yen(r.savingForecast)}</b><span class="sub"> / 目標 ${fmt(r.savingTarget)}</span></span></div>
-      </div>`).join('')}</div></div>`;
+        ${r.ended ? `<div class="sub">うち追加貯金（余裕資金の残り）${yen(r.buffer)}${cl ? ` · ${new Date(cl.closedAt).toLocaleDateString('ja-JP')} に確定` : ''}</div>` : ''}
+        <div style="background:var(--bg);border-radius:12px;padding:8px 12px;margin-top:6px;font-size:13px">
+          <div class="between"><b>支払い方法別</b><span>合計 <b class="num">${yen(pt.total)}</b></span></div>
+          ${payMethods().map(m => `<div class="between"><span>${m.icon} ${esc(m.name)}</span><span class="num">${yen(pt.by[m.id] || 0)}</span></div>`).join('')}
+          ${pt.by[''] ? `<div class="between sub"><span>❔ 未設定（前からの記録）</span><span class="num">${yen(pt.by[''])}</span></div>` : ''}
+        </div>
+      </div>`; }).join('')}</div></div>
+      <div class="card"><h2>予算の変更履歴</h2>
+        ${(S.budgetLog || []).length ? `<div class="list">${S.budgetLog.slice().reverse().map(g => `<div style="padding:8px 0;font-size:13px">
+          <div class="between"><b>${esc(g.label)}</b><span class="sub">${new Date(g.ts).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>
+          <div class="sub">${md(g.from)}〜${md(g.end)}の目安の合計 ${yen(g.before)} → ${yen(g.after)}${g.weekday != null ? ` · 平日 ${yen(g.weekday)}・土日 ${yen(g.holiday ?? g.weekday)}` : ''}</div>
+          <div class="sub">理由：${esc(g.reason)}</div></div>`).join('')}</div>` : '<div class="empty">まだ変更はありません</div>'}</div>`;
   }
   if (ui.hView === 'ana') {
     const byCat = {}, bySp = {};
@@ -638,7 +671,7 @@ function leftFor(date) {
 /* ========== 記録シート ========== */
 function openSheet(opts) {
   const t = todayKey();
-  ui.sheet = { id: null, type: 'expense', special: false, amount: '', cat: S.cats[0]?.id, fix: S.plan.fixed[0]?.id, memo: '', date: t, ...opts };
+  ui.sheet = { id: null, type: 'expense', special: false, pay: 'card', confirm: false, amount: '', cat: S.cats[0]?.id, fix: S.plan.fixed[0]?.id, memo: '', date: t, ...opts };
   if (ui.sheet.type === 'special') { ui.sheet.type = 'expense'; ui.sheet.special = true; }   // 特別支出は「支出」＋フラグとして編集する
   if (ui.sheet.fix == null) ui.sheet.fix = S.plan.fixed[0]?.id;
   renderSheet(true);
@@ -656,16 +689,17 @@ function renderSheet(first = false) {
     const orig = s.id ? S.items.find(x => x.id === s.id) : null;
     const inPeriod = orig && orig.date >= c.period.start && orig.date <= c.period.end;
     if (sp) {   // 特別支出：余裕資金 → 貯金見込み
-      const bufBefore = Math.max(0, c.raw + (inPeriod && orig.type === 'special' ? orig.amount : 0));
-      const fromBuf = Math.min(bufBefore, amt), fromSave = amt - fromBuf;
-      hint = `通常の予算は減りません。余裕資金から ${yen(fromBuf)}${fromSave ? `、貯金見込みから <b class="neg">${yen(fromSave)}</b>` : ''}`;
+      const sim = specialSim(s.date, amt, s.id);
+      hint = `日々の目安は減りません。余裕資金から ${yen(sim.fromBuffer)}${sim.fromSaving ? `、貯金見込みから <b class="neg">${yen(sim.fromSaving)}</b>` : ''}`;
     } else if (d) {
       const before = orig && orig.type === 'expense' && orig.date === s.date ? orig.amount : 0;
       const left = d.budget - d.spent + before - amt;
-      hint = `${s.date === todayKey() ? '今日' : md(s.date)}の予算 あと <b class="${left < 0 ? 'neg' : ''}">${yen(left)}</b>${left < 0 ? '（余裕資金から補います）' : ''}`;
+      hint = left < 0 ? `<b class="neg">${s.date === todayKey() ? '今日' : md(s.date)}の目安を ${yen(-left)} 超えます</b>`
+                      : `${s.date === todayKey() ? '今日' : md(s.date)}の目安 あと <b>${yen(left)}</b>`;
     }
   }
   const cat = catOf(s.cat);
+  if (s.confirm) { renderConfirm(s, first); return; }
   $('#sheet').innerHTML = `<div class="overlay ${first ? 'anim' : ''}" data-act="close"></div>
   <div class="panel ${first ? 'anim' : ''}" role="dialog" aria-label="記録">
     <div class="grab"></div>
@@ -678,7 +712,8 @@ function renderSheet(first = false) {
     ${exp ? `<div class="catpick">${S.cats.map(c => `<button data-act="scat" data-v="${c.id}" class="${s.cat === c.id ? 'on' : ''}">${c.icon} ${esc(c.name)}</button>`).join('')}</div>
       <label class="between" style="background:var(--card);border-radius:14px;padding:8px 14px;margin-bottom:10px">
         <span><b>⚡ 特別支出</b><span class="sub">　冠婚葬祭・家電など、日々の予算と別にする</span></span>
-        <span class="toggle"><input type="checkbox" id="spIn" ${sp ? 'checked' : ''}><span></span></span></label>`
+        <span class="toggle"><input type="checkbox" id="spIn" ${sp ? 'checked' : ''}><span></span></span></label>
+      <div class="seg" style="margin-bottom:10px">${payMethods().map(m => `<button data-act="spay" data-v="${m.id}" class="${s.pay === m.id ? 'on' : ''}">${m.icon} ${esc(m.short)}</button>`).join('')}</div>`
       : fix ? (S.plan.fixed.length ? `<div class="catpick">${S.plan.fixed.map(f => `<button data-act="sfix" data-v="${f.id}" class="${String(s.fix) === String(f.id) ? 'on' : ''}">🏠 ${esc(f.name || '固定費')}</button>`).join('')}</div>`
         : `<div class="hint">プランに固定費がまだありません</div>`) : ''}
     <div class="memo"><input id="memoIn" placeholder="${sp ? '支出内容（例：結婚式のご祝儀）' : exp ? '支出内容（なくてもOK）' : 'メモ（例：ボーナス・返金）'}" value="${esc(s.memo)}">
@@ -694,6 +729,26 @@ function renderSheet(first = false) {
   $('#memoIn').oninput = e => s.memo = e.target.value;
   $('#dateIn').onchange = e => { if (e.target.value) { s.date = e.target.value; renderSheet(); } };
   if ($('#spIn')) $('#spIn').onchange = e => { s.special = e.target.checked; renderSheet(); };
+}
+// 特別支出の登録前の確認
+function renderConfirm(s, first) {
+  const amt = +s.amount || 0, sim = specialSim(s.date, amt, s.id);
+  const row = (l, v, cls = '') => `<div class="between" style="padding:9px 0"><span>${l}</span><b class="num ${cls}">${v}</b></div>`;
+  $('#sheet').innerHTML = `<div class="overlay ${first ? 'anim' : ''}" data-act="close"></div>
+  <div class="panel" role="dialog" aria-label="特別支出の確認">
+    <div class="grab"></div>
+    <div class="sheet-head"><b style="font-size:18px">⚡ 特別支出の確認</b><button class="close" data-act="close" aria-label="閉じる">✕</button></div>
+    <div class="card" style="margin-top:6px"><div class="list">
+      ${row('購入金額', yen(amt))}
+      ${row('余裕資金から使う', yen(sim.fromBuffer))}
+      ${row('貯金から使う', yen(sim.fromSaving), sim.fromSaving ? 'neg' : '')}
+      ${row('購入後の貯金見込み', yen(sim.forecastAfter), sim.forecastAfter < sim.target ? 'neg' : 'pos')}
+      ${row(`目標 ${yen(sim.target)} に対する不足`, sim.shortToTarget ? yen(sim.shortToTarget) : 'なし', sim.shortToTarget ? 'neg' : 'pos')}
+    </div></div>
+    <div class="sub" style="margin:0 4px 12px">${esc(catOf(s.cat).name)} · ${payOf(s.pay).name} · ${mdw(s.date)}${s.memo ? ' · ' + esc(s.memo) : ''}<br>日々の目安と月間生活費は減りません。</div>
+    <button class="btn" data-act="ssave" style="background:var(--off)">この内容で${s.id ? '更新' : '登録'}する</button>
+    <button class="btn ghost" style="margin-top:8px" data-act="sback">戻って直す</button>
+  </div>`;
 }
 function closeSheet() { ui.sheet = null; renderSheet(); }
 
@@ -724,21 +779,42 @@ const ACT = {
   },
   // 予算の再計算を適用 / 元に戻す / あとで
   recalc: v => {
-    const c = compute(getPeriod(todayKey())), r = recalcPlan(c, v); if (!r) return;
+    const c = compute(getPeriod(todayKey())), r = recalcPlan(c, v); if (!r || c.need < 1) return;   // 足りないときだけ
+    const rest = c.days.slice(Math.max(0, c.todayIdx));
     S.overrides = (S.overrides || []).concat({ start: c.period.start, from: r.from, mode: v, map: r.map, ts: Date.now() });
+    // 予算の変更履歴：日時・変更前後・理由
+    S.budgetLog = (S.budgetLog || []).concat({ ts: Date.now(), start: c.period.start, from: r.from, end: c.period.end,
+      label: v === 'even' ? '再計算（節約モード）' : '再計算（通常モード）', before: r.beforeRest, after: r.afterRest,
+      weekday: v === 'even' ? Math.min(...Object.values(r.map)) : r.weekday, holiday: v === 'even' ? null : r.holiday,
+      weekBefore: r.weekBefore, weekAfter: r.weekAfter,
+      reason: `月間生活費の残りが、残り${rest.length}日の目安の合計より${Math.round(c.need)}円不足` });
     S.recalcSkip = null; save(); render();
   },
-  recalcundo: () => { const st = getPeriod(todayKey()).start; S.overrides = (S.overrides || []).filter(o => o.start !== st); save(); render(); },
+  recalcundo: () => {
+    const c0 = compute(getPeriod(todayKey())), st = c0.period.start;
+    const mine = (S.overrides || []).filter(o => o.start === st);
+    if (!mine.length) return;
+    const from = mine.map(o => o.from).sort()[0];
+    S.overrides = (S.overrides || []).filter(o => o.start !== st);
+    const c1 = compute(getPeriod(todayKey()));
+    const restSum = c => sum(c.days.filter(d => d.key >= from), d => d.budget);
+    S.budgetLog = (S.budgetLog || []).concat({ ts: Date.now(), start: st, from, end: c0.period.end, label: '再計算を元に戻す',
+      before: restSum(c0), after: restSum(c1), weekday: null, holiday: null, reason: 'ユーザーが元に戻した' });
+    save(); render();
+  },
   recalcskip: () => { const c = compute(getPeriod(todayKey())); S.recalcSkip = { start: c.period.start, need: Math.round(c.need) }; save(); render(); },
   recalcshow: () => { S.recalcSkip = null; save(); render(); },
+  spay: v => { ui.sheet.pay = v; renderSheet(); },
+  sback: () => { ui.sheet.confirm = false; renderSheet(); },
   key: v => { const s = ui.sheet; if (s.prefilled) { s.amount = ''; s.prefilled = false; }   // 自動で入れた額は、打ち始めたら置き換える
     const n = (s.amount === '0' ? '' : s.amount) + v; if (n.replace(/^0+/, '').length <= 9) s.amount = n.replace(/^0+/, ''); renderSheet(); },
   bs: () => { ui.sheet.prefilled = false; ui.sheet.amount = ui.sheet.amount.slice(0, -1); renderSheet(); },
   ssave: () => {
     const s = ui.sheet, amount = +s.amount; if (!amount) return;
     const type = s.type === 'expense' && s.special ? 'special' : s.type;
+    if (type === 'special' && !s.confirm) { s.confirm = true; renderSheet(); return; }   // 特別支出は確認してから登録
     const data = { type, amount: Math.round(amount), cat: s.type === 'expense' ? s.cat : null, fix: s.type === 'fixed' ? s.fix : undefined,
-                   memo: s.memo.trim(), date: s.date };
+                   memo: s.memo.trim(), date: s.date, pay: s.type === 'expense' ? s.pay : undefined };
     const before = S.notify.over && data.type === 'expense' ? leftFor(data.date) : null;
     if (s.id) Object.assign(S.items.find(x => x.id === s.id), data);
     else S.items.push({ id: Date.now(), ts: Date.now(), ...data });
@@ -782,10 +858,11 @@ const ACT = {
   catdel: v => { if (S.cats.length <= 1) return; if (!confirm('このカテゴリを削除しますか？（記録は残ります）')) return; S.cats = S.cats.filter(c => c.id !== v); save(); render(); },
   csv: () => {
     const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-    const lines = [['日付', '曜日', '平日/休日', '種別', 'カテゴリ', '金額', 'メモ'].join(',')].concat(
+    const lines = [['日付', '曜日', '平日/休日', '種別', 'カテゴリ', '支払い方法', '金額', 'メモ'].join(',')].concat(
       [...S.items].sort((a, b) => a.date.localeCompare(b.date) || a.ts - b.ts).map(i =>
         [i.date, WD[P(i.date).getDay()], isOff(i.date) ? '休日' : '平日', i.type === 'expense' ? '支出' : i.type === 'special' ? '特別支出' : i.type === 'fixed' ? '固定費' : '臨時収入',
-         q(i.type === 'expense' || i.type === 'special' ? catOf(i.cat).name : i.type === 'fixed' ? fixedName(i.fix) : ''), i.amount, q(i.memo)].join(',')));
+         q(i.type === 'expense' || i.type === 'special' ? catOf(i.cat).name : i.type === 'fixed' ? fixedName(i.fix) : ''),
+         q(i.type === 'expense' || i.type === 'special' ? payOf(i.pay).name : ''), i.amount, q(i.memo)].join(',')));
     download(`ひび財布_${todayKey()}.csv`, '﻿' + lines.join('\r\n'), 'text/csv');
   },
   json: () => download(`ひび財布_バックアップ_${todayKey()}.json`, JSON.stringify(S, null, 2), 'application/json'),
@@ -834,7 +911,7 @@ document.addEventListener('change', e => {
 let lastDay = todayKey();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && todayKey() !== lastDay) { lastDay = todayKey(); render(); } });
 
-freezePast();
+try { freezePast(); closeMonths(); } catch {}
 render();
 saveForWorker();
 // 新しい版が公開されていたら取り込み、切り替わったら自動で読み込み直す
