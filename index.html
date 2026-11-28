@@ -210,7 +210,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 <div id="sheet"></div>
 
 <script>
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 /* ========== 基本ユーティリティ ========== */
 const $ = s => document.querySelector(s);
 const pad = n => String(n).padStart(2, '0');
@@ -440,7 +440,9 @@ function vToday() {
   const ringColor = left < 0 ? 'var(--danger)' : (d.off ? 'var(--off)' : 'var(--accent)');
   const tomorrow = c.days[i + 1];
   const todays = S.items.filter(x => x.date === t).sort((a, b) => b.ts - a.ts);
-  const strip = c.days.slice(i, i + 7);
+  const strip = c.days.slice(i, ui.stripAll ? c.n : i + 7);
+  const rest = c.days.slice(i);
+  const restW = rest.filter(x => !x.off), restO = rest.filter(x => x.off);
   return `
     ${!S.setup ? `<button class="banner" data-act="tab" data-v="plan">👋 はじめに<b>プラン</b>で収入・固定費・平日と休日の配分を設定しましょう <span class="link">設定する ›</span></button>` : ''}
     <div class="between" style="margin:6px 4px 12px">
@@ -470,8 +472,12 @@ function vToday() {
       <div class="between" style="margin-bottom:10px"><h2>この先の予算</h2>
       <span class="sub">明日（${dayLabel(tomorrow.key)}）<b class="num" style="color:var(--text)">${yen(Math.floor(tomorrow.allow))}</b></span></div>
       <div class="strip">${strip.map((x, j) => `<div class="d ${x.off ? 'off' : ''} ${j === 0 ? 'today' : ''}">
-        <div class="w">${WD[P(x.key).getDay()]}</div><div class="n">${P(x.key).getDate()}</div>
+        <div class="w">${WD[P(x.key).getDay()]}</div><div class="n">${P(x.key).getDate() === 1 ? (P(x.key).getMonth() + 1) + '/' : ''}${P(x.key).getDate()}</div>
         <div class="a num ${x.off ? 'offc' : 'pos'}">${fmt(Math.floor(j === 0 ? x.allow - x.spent : x.allow))}</div></div>`).join('')}</div>
+      ${ui.stripAll ? `<div class="between sub" style="margin-top:12px">
+        <span>平日 ${restW.length}日 · <b class="num pos">${yen(Math.floor(sum(restW, x => x.allow)))}</b></span>
+        <span>休日 ${restO.length}日 · <b class="num offc">${yen(Math.floor(sum(restO, x => x.allow)))}</b></span></div>` : ''}
+      ${rest.length > 7 ? `<button class="link" data-act="stripall" style="display:block;width:100%;text-align:center;padding-top:12px">${ui.stripAll ? '閉じる ▴' : `${md(c.period.end)}まで全部見る（あと${rest.length - 7}日） ▾`}</button>` : ''}
     </div>` : `<div class="card"><h2>今日が期間の最終日</h2><div class="sub">明日から新しい期間が始まります</div></div>`}
     <div class="section-label">すぐ記録</div>
     <div class="quick">${S.cats.slice(0, 8).map(c => `<button data-act="add" data-v="${c.id}"><span class="e">${c.icon}</span><span class="n">${esc(c.name)}</span></button>`).join('')}</div>
@@ -712,6 +718,7 @@ const ACT = {
   tab: v => { ui.tab = v; render(); window.scrollTo(0, 0); },
   add: v => openSheet({ ...(v ? { cat: v } : {}), ...(ui.tab === 'hist' && ui.selDay ? { date: ui.selDay } : {}) }),
   addday: v => openSheet({ date: v }),
+  stripall: () => { ui.stripAll = !ui.stripAll; render(); },
   edit: v => { const it = S.items.find(x => x.id === +v); if (it) openSheet({ ...it, amount: String(it.amount) }); },
   close: closeSheet,
   stype: v => { ui.sheet.type = v; renderSheet(); },
