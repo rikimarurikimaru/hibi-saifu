@@ -211,7 +211,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '4.8';
+const APP_VERSION = '4.9';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = 'https://hibi-saifu-push.hibisaifu-7k2m.workers.dev';
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
@@ -333,7 +333,6 @@ function vToday() {
   const i = c.todayIdx, d = c.days[i], w = c.week;
   const left = d.budget - d.spent, over = left < 0;
   const todays = S.items.filter(x => x.date === t).sort((a, b) => b.ts - a.ts);
-  const strip = c.days.slice(i + 1, i + 8);
   return `
     ${!S.setup ? `<button class="banner" data-act="tab" data-v="plan">👋 はじめに<b>プラン</b>で収入・固定費・生活費予算を確認しましょう <span class="link">確認する ›</span></button>` : ''}
     <div class="between" style="margin:6px 4px 12px">
@@ -346,7 +345,7 @@ function vToday() {
       <div class="label">今日</div>
       <div class="big num ${over ? 'neg' : ''}">${fmt(Math.abs(left))}<small>円 ${over ? 'オーバー' : '残り'}</small></div>
       ${bar(d.spent, d.budget, d.off ? 'var(--off)' : 'var(--accent)')}
-      <div class="between" style="margin-top:10px">${kpi('今日の目標', yen(d.budget))}${kpi('今日の支出', yen(d.spent), over ? 'neg' : '')}${kpi(over ? 'オーバー' : '残額', yen(Math.abs(left)), over ? 'neg' : 'pos')}</div>
+      <div class="between" style="margin-top:10px">${kpi('今日の目標', yen(d.budget))}${kpi('今日の支出', yen(d.spent), over ? 'neg' : '')}</div>
     </div>
 
     <div class="card" style="padding:16px 18px">
@@ -369,12 +368,6 @@ function vToday() {
     </div>
     ${c.savable < 0 ? `<div class="banner" style="background:var(--danger-soft)">⚠️ この月の貯蓄可能額がマイナスです。支出・目標・固定費を見直してください。</div>` : ''}
 
-    ${strip.length ? `<div class="card" style="padding:14px 16px">
-      <h2 style="margin-bottom:10px">この先の目標</h2>
-      <div class="strip">${strip.map(x => `<div class="d ${x.off ? 'off' : ''}">
-        <div class="w">${WD[P(x.key).getDay()]}</div><div class="n">${P(x.key).getDate() === 1 ? (P(x.key).getMonth() + 1) + '/' : ''}${P(x.key).getDate()}</div>
-        <div class="a num ${x.off ? 'offc' : 'pos'}">${fmt(x.budget)}</div></div>`).join('')}</div>
-    </div>` : ''}
     <div class="section-label">すぐ記録</div>
     <div class="quick">${S.cats.slice(0, 8).map(c => `<button data-act="add" data-v="${c.id}"><span class="e">${c.icon}</span><span class="n">${esc(c.name)}</span></button>`).join('')}</div>
     <div class="section-label">今日の記録</div>
@@ -437,22 +430,9 @@ function vHist() {
     const byCat = {};
     c.days.forEach(d => d.items.forEach(it => { if (it.type === 'expense' || it.type === 'special') byCat[it.cat] = (byCat[it.cat] || 0) + it.amount; }));
     const rows = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
-    const max = Math.max(1, ...c.days.map(d => Math.max(d.spent, d.budget)));
-    const elapsed = c.days.filter(d => d.key <= t);
-    const ew = elapsed.filter(d => !d.off), eo = elapsed.filter(d => d.off);
     return head + `
       <div class="card"><h2>週ごと</h2><div class="list">${c.weeks.map(w => `<div class="between" style="padding:7px 0;font-size:14px">
         <span>${md(w.start)}〜${md(w.end)}</span><span class="num">${fmt(w.spent)} / ${fmt(w.budget)}円 <b class="${w.left < 0 ? 'neg' : 'pos'}">${w.left < 0 ? '−' : '残り'}${fmt(Math.abs(w.left))}</b></span></div>`).join('')}</div></div>
-      <div class="card"><h2>平日と土日</h2>
-        <div class="plan-hero" style="margin-top:10px">
-          <div class="w"><div class="l pos">平日 1日平均</div><div class="v num">${fmt(ew.length ? sum(ew, d => d.spent) / ew.length : 0)}<small>円</small></div><div class="c">目標 ${yen(c.plan.weekdayAmt)} · ${ew.length}日経過</div></div>
-          <div class="o"><div class="l offc">土日 1日平均</div><div class="v num">${fmt(eo.length ? sum(eo, d => d.spent) / eo.length : 0)}<small>円</small></div><div class="c">目標 ${yen(c.plan.holidayAmt)} · ${eo.length}日経過</div></div>
-        </div></div>
-      <div class="card"><h2>日別の支出</h2><div class="sub">点線はその日の目標</div>
-        <div class="daily">${c.days.map(d => `<div class="c ${d.off ? 'off' : ''}">
-          <div class="m" style="bottom:${clamp(d.budget / max * 100, 0, 100)}%"></div>
-          <div class="b ${d.over ? 'over' : ''}" style="height:${d.spent / max * 100}%"></div></div>`).join('')}</div>
-        <div class="daxis"><span>${md(p.start)}</span><span>${md(p.end)}</span></div></div>
       <div class="card"><h2>カテゴリー別</h2>
         ${rows.length ? `<div class="bars">${rows.map(([id, v]) => `<div class="r"><span>${catOf(id).icon} ${esc(catOf(id).name)}</span>
           <div class="tr"><div class="fi" style="width:${v / rows[0][1] * 100}%"></div></div>
@@ -565,8 +545,6 @@ function vSet() {
     <div class="sub" style="margin:8px 6px">データはこの端末のブラウザの中だけに保存されます。ときどきバックアップしておくと安心です。</div>
     <div class="section-label">通知</div>
     <div class="card">${vNotify()}</div>
-    <div class="section-label">ホーム画面に追加</div>
-    <div class="card"><div class="sub" style="color:var(--text)">iPhone：Safariで開き、共有ボタン →「ホーム画面に追加」<br>Android：Chromeのメニュー →「ホーム画面に追加」</div></div>
     <div class="card" style="padding:4px 16px;margin-top:20px"><button class="item" data-act="reset"><span class="ic" style="background:var(--danger-soft)">↺</span><span class="main"><div class="t neg">全データをリセット</div></div></button></div>
     <div class="sub" style="text-align:center;margin-top:16px">ひび財布 v${APP_VERSION}</div>`;
 }
@@ -653,9 +631,7 @@ function renderSheet(first = false) {
   $('#sheet').innerHTML = `<div class="overlay ${first ? 'anim' : ''}" data-act="close"></div>
   <div class="panel ${first ? 'anim' : ''}" role="dialog" aria-label="記録">
     <div class="grab"></div>
-    <div class="sheet-head"><div class="seg" style="width:${s.type === 'extra' ? 270 : 190}px"><button data-act="stype" data-v="expense" class="${exp ? 'on' : ''}">支出</button>
-      <button data-act="stype" data-v="fixed" class="${fix ? 'on' : ''}">固定費</button>
-      ${s.type === 'extra' ? '<button class="on">臨時収入</button>' : ''}</div>
+    <div class="sheet-head"><b style="font-size:18px">${exp ? (s.id ? '支出を直す' : '支出を記録') : fix ? '固定費の記録（前の記録）' : '臨時収入（前の記録）'}</b>
       <button class="close" data-act="close" aria-label="閉じる">✕</button></div>
     <div class="amount num ${amt ? '' : 'zero'}">${fmt(amt)}<small>円</small></div>
     <div class="hint">${hint || '&nbsp;'}</div>
