@@ -77,7 +77,8 @@ function shiftPeriod(p, n) {
      月次 … 生活費予算 = その月の日次目標の合計（平日目標×平日数 ＋ 土日目標×土日数。月ごとに変わる）
              月間残額 = 生活費予算 − 月の支出合計（実際の支出だけで計算）
    貯蓄可能額 = 総収入 − 固定費合計 − 今回だけの支払い − 生活費予算（表示するだけ。月ごとに変わる）
-   「今回だけの支払い」（前月の未払い分など。種類 'fixed'・fix 'once'）は生活費に入れず、その月の貯蓄可能額から引く */
+   「生活費の外」にした支出（outside: true。服・家電・前月の未払い分など、たまの大きい出費）は
+   日・週・月の生活費に入れず、その月の貯蓄可能額から引く。カテゴリー・支払い方法の集計には入る */
 
 // 支払い方法（将来、カードの締め日などを足せるよう一覧データにしておく）
 const DEFAULT_PAYS = [
@@ -120,7 +121,8 @@ function compute(period) {
   for (const it of S.items) {
     const i = idxOf[it.date]; if (i === undefined) continue;
     const d = days[i]; d.items.push(it);
-    if (it.type === 'fixed' && it.fix === 'once') extraFixed += Math.round(+it.amount || 0);
+    const outside = (it.type === 'expense' && it.outside) || (it.type === 'fixed' && it.fix === 'once');
+    if (outside) { extraFixed += Math.round(+it.amount || 0); continue; }
     // 支出（前に「特別支出」で記録したものも支出として数える）。固定費の支払い・臨時収入は生活費に入れない
     if (it.type === 'expense' || it.type === 'special') d.spent += Math.round(+it.amount || 0);
   }
@@ -148,7 +150,7 @@ function compute(period) {
     period, plan: p, days, weeks, n, todayIdx,
     week: todayIdx >= 0 && todayIdx < n ? weeks[days[todayIdx].week] : null,
     life, spent, left: life - spent, usage: life > 0 ? spent / life : 0,
-    extraFixed,                                         // 今回だけの支払い（生活費外）
+    extraFixed, outside: extraFixed,                    // 生活費の外の支出
     savable: p.income - p.fixed - extraFixed - life,    // 貯蓄可能額
     targetSum: life,
     nW: days.filter(d => !d.off).length, nO: days.filter(d => d.off).length,

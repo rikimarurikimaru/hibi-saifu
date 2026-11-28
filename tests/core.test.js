@@ -173,8 +173,8 @@ test('祝日は「祝日も土日扱い」がオンなら土日の目標', () =>
   assert.equal(day(cur(), '2027-01-11').budget, 2000);
 });
 
-test('今回だけの支払い（前月のスマホ代 未払い分 12,000円）は、日・週・月の生活費に入れず、その月の貯蓄可能額から引く', () => {
-  setup([exp('2026-12-01', 1500), { id: 500, ts: 500, type: 'fixed', fix: 'once', amount: 12000, date: '2026-12-01', memo: '前月のスマホ代' }]);
+test('生活費の外の支出（前月のスマホ代 未払い分 12,000円）は、日・週・月の生活費に入れず、その月の貯蓄可能額から引く', () => {
+  setup([exp('2026-12-01', 1500), { ...exp('2026-12-01', 12000), outside: true, memo: '前月のスマホ代' }]);
   at('2026-12-01');
   const c = cur();
   assert.equal(day(c, '2026-12-01').spent, 1500);
@@ -188,4 +188,14 @@ test('今回だけの支払い（前月のスマホ代 未払い分 12,000円）
   assert.equal(cur().savable, 18000);
   // 翌月には影響しない
   assert.equal(compute(getPeriod('2027-01-05')).extraFixed, 0);
+});
+
+test('生活費の外の支出も支払い方法の集計には入る。前の形式（固定費の「今回だけ」）も同じに数える', () => {
+  setup([{ ...exp('2026-12-01', 8000, 'cash'), outside: true }, { id: 600, type: 'fixed', fix: 'once', amount: 3000, date: '2026-12-01' }]);
+  at('2026-12-01');
+  const c = cur();
+  assert.equal(c.spent, 0);
+  assert.equal(c.outside, 11000);
+  assert.equal(c.savable, 30000 - 11000);
+  assert.equal(payTotals(c).by.cash, 8000);
 });
