@@ -91,12 +91,33 @@ const payMethods = () => (S.payMethods && S.payMethods.length ? S.payMethods : D
 const payOf = id => payMethods().find(p => p.id === id) || { id: '', name: '未設定', short: '未設定', icon: '❔' };
 
 // 月ごとの設定。終わった月は、そのときの設定を保存しておき（S.history）、あとで設定を変えても過去は変わらない
+// 目標（毎月残す額）は金額と用途を持つ。特定の月だけ変える設定（S.goalMonths[月の開始日]）があればそれを使う。
+// 目標金額は「通常生活費 = 月給 − 固定費 − 目標金額」に入る。用途は表示だけで、計算には使わない
 function planFor(start) {
   const h = S.history && S.history[start];
-  if (h) return h;
   const pl = S.plan;
-  return { income: +pl.income || 0, fixed: sum(pl.fixed, f => +f.amount || 0), saving: +pl.saving || 0,
-           weekdayAmt: +pl.weekdayAmt || 0, holidayAmt: +pl.holidayAmt || 0 };
+  const base = h || { income: +pl.income || 0, fixed: sum(pl.fixed, f => +f.amount || 0), saving: +pl.saving || 0,
+           weekdayAmt: +pl.weekdayAmt || 0, holidayAmt: +pl.holidayAmt || 0,
+           purpose: pl.goalPurpose || 'saving', purposeLabel: pl.goalLabel || '' };
+  const g = S.goalMonths && S.goalMonths[start];
+  const p = { purpose: 'saving', purposeLabel: '', ...base };
+  if (g) Object.assign(p, { saving: +g.amount || 0, purpose: g.purpose || 'saving', purposeLabel: g.label || '', goalOverride: true });
+  return p;
+}
+// 目標の用途ごとの呼び名
+const GOAL_KINDS = { saving: '貯金', repay: '赤字返済', other: 'その他' };
+function goalText(p) {
+  const name = p.purpose === 'other' ? (p.purposeLabel || 'その他') : (GOAL_KINDS[p.purpose] || '貯金');
+  return p.purpose === 'repay'
+    ? { name, target: '返済目標', forecast: '返済に回せる見込み', actual: '返済に回せた額', status: '返済目標の達成状況' }
+    : p.purpose === 'other'
+      ? { name, target: `${name}の目標`, forecast: `${name}に回せる見込み`, actual: `${name}に回せた額`, status: `${name}の目標の達成状況` }
+      : { name, target: '貯金目標', forecast: '貯金見込み', actual: '貯金実績', status: '貯金目標の達成状況' };
+}
+// 「2027年1月」＝ 1月の給料日から始まる月（開始日の年月で呼ぶ）
+const monthName = start => `${+start.slice(0, 4)}年${+start.slice(5, 7)}月`;
+function periodOfMonth(y, m) {   // その年月に始まる月
+  return S.plan.periodType === 'month' ? getPeriod(`${y}-${pad(m)}-01`) : getPeriod(payDate(y, m));
 }
 const fixedTotal = () => sum(S.plan.fixed, f => +f.amount || 0);
 const lifeBudget = p => p.income - p.fixed - p.saving;
@@ -239,7 +260,7 @@ function payTotals(c) {
 function monthSummary(c) {
   return { start: c.period.start, end: c.period.end, life: c.life, normalSpent: c.normalSpent, specialSpent: c.specialSpent,
            extraSaving: c.buffer, saving: c.savingForecast, target: c.savingTarget, achieved: c.savingForecast >= c.savingTarget,
-           pay: payTotals(c).by };
+           pay: payTotals(c).by, purpose: c.plan.purpose, purposeLabel: c.plan.purposeLabel };
 }
 
 const dayLabel = k => isWeekend(k) ? '休日' : (isHoliday(k) ? '祝日' : '平日');

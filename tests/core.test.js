@@ -241,3 +241,37 @@ test('固定費の支払い記録は二重に引かない／祝日は土日の�
   assert.equal(compute(getPeriod('2026-12-01')).life, 80000);
   assert.equal(cur().life, 130000);
 });
+
+test('目標：通常30,000円・貯金。2027年1月だけ40,000円・赤字返済 → その月の通常生活費は70,000円、2月は元に戻る', () => {
+  setup([]);
+  S.plan.goalPurpose = 'saving';
+  const jan = periodOfMonth(2027, 1), feb = periodOfMonth(2027, 2);
+  assert.deepEqual(jan, { start: '2027-01-25', end: '2027-02-24' });
+  assert.equal(monthName(jan.start), '2027年1月');
+  S.goalMonths = { [jan.start]: { amount: 40000, purpose: 'repay' } };
+  at('2027-01-26');
+  const j = compute(jan);
+  assert.equal(j.life, 70000);
+  assert.equal(j.savingTarget, 40000);
+  assert.equal(j.plan.purpose, 'repay');
+  assert.equal(goalText(j.plan).status, '返済目標の達成状況');
+  assert.equal(j.budgetTotal, 70000);                       // 目安の合計は 70,000円に収まる
+  assert.equal(sum(j.weeks, w => w.budget), 70000);
+  const f = compute(feb);
+  assert.equal(f.life, 80000);
+  assert.equal(f.savingTarget, 30000);
+  assert.equal(goalText(f.plan).name, '貯金');
+});
+
+test('目標の用途だけを変えても、通常生活費・日次目安・週間予算は変わらない', () => {
+  setup([exp('2026-11-30', 3000)]); at('2026-12-01');
+  const a = cur();
+  S.plan.goalPurpose = 'repay';
+  const b = cur();
+  assert.equal(b.life, a.life);
+  assert.deepEqual(b.days.map(d => d.budget), a.days.map(d => d.budget));
+  assert.deepEqual(b.weeks.map(w => w.budget), a.weeks.map(w => w.budget));
+  assert.equal(b.savingForecast, a.savingForecast);
+  S.plan.goalPurpose = 'other'; S.plan.goalLabel = '旅行';
+  assert.equal(goalText(cur().plan).name, '旅行');
+});
