@@ -78,13 +78,14 @@ function compute(period) {
   const days = keys.map(k => {
     const off = isOff(k);
     const w = pl.dayMode === 'ratio' ? (off ? pl.ratio : 1) : pl.dayMode === 'fixed' ? 1 : (off ? pl.holidayAmt : pl.weekdayAmt);
-    return { key: k, off, w: Math.max(0, +w || 0), spent: 0, extraSpread: 0, extraToday: 0, items: [] };
+    return { key: k, off, w: Math.max(0, +w || 0), spent: 0, special: 0, extraSpread: 0, extraToday: 0, items: [] };
   });
   const idxOf = {}; days.forEach((d, i) => idxOf[d.key] = i);
   for (const it of S.items) {
     const i = idxOf[it.date]; if (i === undefined) continue;
     const d = days[i]; d.items.push(it);
     if (it.type === 'expense') d.spent += it.amount;
+    else if (it.type === 'special') d.special += it.amount;   // 特別出費：日々の予算ではなく、期間の残りから引く
     else if (it.type === 'fixed') continue;          // 固定費の支払いはプランで引いてあるので、日々の予算には影響させない
     else if (it.extraMode === 'today') d.extraToday += it.amount;
     else d.extraSpread += it.amount;
@@ -96,7 +97,9 @@ function compute(period) {
   const fixedMode = pl.dayMode === 'fixed';   // 平日は常に指定額。余り・使いすぎ・臨時収入はすべて休日で調整
   const suf = new Array(n + 1).fill(0), sufOff = new Array(n + 1).fill(0);
   for (let i = n - 1; i >= 0; i--) { suf[i] = suf[i + 1] + days[i].w; sufOff[i] = sufOff[i + 1] + (days[i].off ? days[i].w : 0); }
-  const floor = fixedMode ? 0 : Math.max(0, +pl.minWeekday || 0);
+  // 平日の最低額は「倍率で自動」のときだけ（金額指定は指定額そのもの。使いすぎは同じ週の平日で調整する）
+  const floor = (fixedMode || amountMode) ? 0 : Math.max(0, +pl.minWeekday || 0);
+  const specialTotal = sum(days, d => d.special);
   let short = 0, saved = 0;
   // from日目以降に amt を重みで配る（offOnly なら休日だけ）。配り先がなければ false
   const spreadTo = (arr, amt, from, offOnly) => {
@@ -114,15 +117,16 @@ function compute(period) {
     days.forEach(d => d.base = d.off ? (nO ? Math.max(0, rest) / nO : 0) : pl.weekdayAmt);
     if (rest < 0) short += -rest;
   }
-  else if (amountMode) { if (floor) days.forEach(d => { if (!d.off) d.base = Math.max(d.base, floor); }); }
   else if (floor && nW && days.find(d => !d.off).base < floor) {
     const rest = free - floor * nW, offW = sum(days.filter(d => d.off), d => d.w);
     days.forEach(d => d.base = d.off ? (offW ? Math.max(0, rest) * d.w / offW : 0) : floor);
     if (rest < 0) short += -rest;
   }
 
-  // 金額指定のとき、指定額の合計より手元のお金が多ければ、その差は「予備」。使いすぎはまず予備から引く
-  let buffer = amountMode ? Math.max(0, free - sum(days, d => d.base)) : 0;
+  // 金額指定のとき、指定額の合計より手元のお金が多ければ、その差は「予備」。
+  // 特別出費はここから引く。週の中で引ききれなかった使いすぎも、ここから引く
+  let buffer = amountMode ? free - sum(days, d => d.base) - specialTotal : 0;
+  if (buffer < 0) { short += -buffer; buffer = 0; }
   const fromBuffer = amt => { const x = Math.min(buffer, amt); buffer -= x; return amt - x; };
 
   let todayIdx = keys.indexOf(t); if (todayIdx < 0) todayIdx = t > period.end ? n : -1;
@@ -137,11 +141,11 @@ function compute(period) {
     });
     const extras = sum(days, d => d.extraSpread + d.extraToday);
     const spent = sum(days, d => d.spent);
-    const remain = free + extras - spent - saved;
+    const remain = free + extras - spent - specialTotal - saved;
     // これからの平日のために取っておく額（今日が平日なら今日の残りも）
     const reserve = sum(days.filter((d, i) => !d.off && i >= todayIdx), d => Math.max(0, d.allow - d.spent));
     const pool = remain - reserve;
-    return { period, days, n, free, extras, total: free + extras, spent, saved, remain, todayIdx, fixed: true,
+    return { period, days, n, free, extras, total: free + extras, spent, special: specialTotal, saved, remain, todayIdx, fixed: true,
              pool, poolStart: free - pl.weekdayAmt * nW, short: pool < 0 ? -pool : 0,
              offLeft: days.filter((d, i) => d.off && i >= todayIdx).length,
              nW, nO: n - nW, baseW: pl.weekdayAmt, baseO: 0 };
@@ -152,6 +156,9 @@ function compute(period) {
   days.forEach((d, k) => { if (d.extraSpread && !spreadTo(adj, d.extraSpread, k, fixedMode)) d.extraToday += d.extraSpread; });
   // 「明日」に回す先。平日固定なら次の休日
   const nextIdx = i => { for (let j = i + 1; j < n; j++) if (!fixedMode || days[j].off) return j; return -1; };
+  // 金額指定：同じ週（月〜日）の、同じ種類（平日なら平日、休日なら休日）の残りの日
+  const weekOf = k => addDays(k, -((P(k).getDay() + 6) % 7));
+  const sameWeek = i => days.filter((x, j) => j > i && x.off === days[i].off && weekOf(x.key) === weekOf(days[i].key));
 
   days.forEach((d, i) => {
     let a = d.base + adj[i];
@@ -161,8 +168,17 @@ function compute(period) {
     }
     d.allow = a + d.extraToday;
     let r = d.allow - used(d, i);
-    if (r < 0) r = -fromBuffer(-r);
     if (!r) return;
+    if (amountMode) {
+      const rule = r > 0 ? pl.surplus : pl.deficit;
+      if (r > 0 && rule === 'save') { saved += r; return; }
+      const to = sameWeek(i), tot = sum(to, x => x.w);
+      if (to.length && rule === 'next') adj[days.indexOf(to[0])] += r;
+      else if (to.length && tot) to.forEach(x => adj[days.indexOf(x)] += r * x.w / tot);
+      else if (r > 0) buffer += r;                   // 週の終わりに余った分は、期間の残りとして手元に残る
+      else short += fromBuffer(-r);                  // 週の中で引ききれない使いすぎは、期間の残りから引く
+      return;
+    }
     const rule = r > 0 ? pl.surplus : pl.deficit;
     if (r > 0 && rule === 'save') { saved += r; return; }    // 余った分は貯金
     let ok = false;
@@ -173,8 +189,8 @@ function compute(period) {
   const extras = sum(days, d => d.extraSpread + d.extraToday);
   const spent = sum(days, d => d.spent);
   const fw = days.find(d => !d.off), fo = days.find(d => d.off);
-  return { period, days, n, free, extras, total: free + extras, spent, saved, short,
-           remain: free + extras - spent - saved, todayIdx,
+  return { period, days, n, free, extras, total: free + extras, spent, special: specialTotal, saved, short,
+           remain: free + extras - spent - specialTotal - saved, todayIdx, buffer,
            nW, nO: n - nW,
            baseW: fw ? fw.base : 0, baseO: fo ? fo.base : 0 };
 }

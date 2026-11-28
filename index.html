@@ -211,7 +211,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '1.9';
+const APP_VERSION = '2.0';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = '';   // サーバー公開後にURLを入れる（空のあいだは通知の設定を隠す）
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
@@ -290,15 +290,15 @@ function render() {
 }
 
 function itemRow(it) {
-  const exp = it.type === 'expense', fix = it.type === 'fixed';
-  const c = exp ? catOf(it.cat) : fix ? { icon: '🏠', name: fixedName(it.fix) } : { icon: '✨', name: '臨時収入' };
+  const exp = it.type === 'expense', fix = it.type === 'fixed', sp = it.type === 'special';
+  const c = exp ? catOf(it.cat) : sp ? { icon: '⚡', name: '特別出費' } : fix ? { icon: '🏠', name: fixedName(it.fix) } : { icon: '✨', name: '臨時収入' };
   const time = it.ts ? new Date(it.ts).toTimeString().slice(0, 5) : '';
-  const note = exp ? '' : fix ? '固定費・予算から引かない' : (it.extraMode === 'today' ? 'その日に足す' : '残りの日に分ける');
+  const note = exp ? '' : sp ? '期間の残りから引く' : fix ? '固定費・予算から引かない' : (it.extraMode === 'today' ? 'その日に足す' : '残りの日に分ける');
   const sub = [time, note, it.memo].filter(Boolean).map(esc).join(' · ');
   return `<button class="item" data-act="edit" data-v="${it.id}">
     <span class="ic">${c.icon}</span>
     <span class="main"><div class="t">${esc(c.name)}</div><div class="s">${sub || '&nbsp;'}</div></span>
-    <span class="amt num ${exp ? '' : fix ? 'sub' : 'pos'}">${exp || fix ? '' : '+'}${yen(it.amount)}</span></button>`;
+    <span class="amt num ${exp || sp ? '' : fix ? 'sub' : 'pos'}">${exp || fix || sp ? '' : '+'}${yen(it.amount)}</span></button>`;
 }
 
 function vToday() {
@@ -342,7 +342,7 @@ function vToday() {
           : `<div>期間の残り<br><b class="num">${yen(Math.floor(c.remain))}</b></div>`}
       </div>
     </div>
-    ${c.short > 0.5 ? `<button class="banner" style="background:var(--danger-soft)" data-act="tab" data-v="plan">⚠️ ${c.fixed ? '休日に使えるお金がなくなり、平日の分まで' : '平日の予算を守ると、休日から引ききれず'}<b class="neg">${yen(Math.ceil(c.short))}</b>足りなくなる見込みです <span class="link">プランを見る ›</span></button>` : ''}
+    ${c.short > 0.5 ? `<button class="banner" style="background:var(--danger-soft)" data-act="tab" data-v="plan">⚠️ ${c.fixed ? '休日に使えるお金がなくなり、平日の分まで' : S.plan.dayMode === 'amount' ? '期間のお金が' : '平日の予算を守ると、休日から引ききれず'}<b class="neg">${yen(Math.ceil(c.short))}</b>足りなくなる見込みです <span class="link">プランを見る ›</span></button>` : ''}
     ${tomorrow ? `<div class="card" style="padding:14px 16px">
       <div class="between" style="margin-bottom:10px"><h2>この先の予算</h2>
       <span class="sub">明日（${dayLabel(tomorrow.key)}）<b class="num" style="color:var(--text)">${c.fixed && tomorrow.off ? '休日のお金から' : yen(Math.floor(tomorrow.allow))}</b></span></div>
@@ -517,17 +517,18 @@ function vPlan() {
     </div>` : `
     <div class="section-label">余ったら</div>
     <div class="card" style="padding-top:8px">
-      ${opt('surplus', 'next', '明日に足す', '余った分だけ、次の日の予算が増えます。')}
-      ${opt('surplus', 'spread', '残りの日に分ける', '余った分を、残りの日に平日・休日の比率で足します。')}
+      ${pl.dayMode === 'amount' ? `<div class="sub" style="margin:4px 0 6px">平日は同じ週の平日、休日は同じ週の休日の中で調整します（週は月〜日）。週の最後の日の分は、期間の残りで調整します。</div>` : ''}
+      ${opt('surplus', 'next', '明日に足す', pl.dayMode === 'amount' ? '余った分を、同じ週の次の平日（休日なら次の休日）に足します。' : '余った分だけ、次の日の予算が増えます。')}
+      ${opt('surplus', 'spread', '残りの日に分ける', pl.dayMode === 'amount' ? '余った分を、同じ週の残りの平日（休日なら休日）に分けて足します。' : '余った分を、残りの日に平日・休日の比率で足します。')}
       ${opt('surplus', 'save', '貯金する', '余った分は貯金へ。次の日はいつもの予算から始めます。')}
     </div>
 
     <div class="section-label">使いすぎたら</div>
     <div class="card" style="padding-top:8px">
-      ${opt('deficit', 'next', '明日から引く', '超えた分を、次の日の予算からまとめて引きます。')}
-      ${opt('deficit', 'spread', '残りの日に分ける', '超えた分を、残りの日に平日・休日の比率で少しずつ引きます。')}
-      <div class="field" style="margin-top:6px"><span class="lb">平日の最低額<small>これより下げず、足りない分は休日から引きます（0で無効）</small></span>
-        <span class="yenwrap"><input class="inp num" style="width:110px" type="number" inputmode="numeric" data-bind="minWeekday" data-num value="${pl.minWeekday}">円</span></div>
+      ${opt('deficit', 'next', '明日から引く', pl.dayMode === 'amount' ? '超えた分を、同じ週の次の平日（休日なら次の休日）からまとめて引きます。' : '超えた分を、次の日の予算からまとめて引きます。')}
+      ${opt('deficit', 'spread', '残りの日に分ける', pl.dayMode === 'amount' ? '超えた分を、同じ週の残りの平日（休日なら休日）から少しずつ引きます。' : '超えた分を、残りの日に平日・休日の比率で少しずつ引きます。')}
+      ${pl.dayMode === 'amount' ? `<div class="sub" style="margin-top:8px">大きな出費は記録のとき「特別出費」を選ぶと、日々の予算は減らさず期間の残りから引きます。</div>` : `<div class="field" style="margin-top:6px"><span class="lb">平日の最低額<small>これより下げず、足りない分は休日から引きます（0で無効）</small></span>
+        <span class="yenwrap"><input class="inp num" style="width:110px" type="number" inputmode="numeric" data-bind="minWeekday" data-num value="${pl.minWeekday}">円</span></div>`}
     </div>`}`;
 }
 
@@ -618,8 +619,11 @@ function renderSheet(first = false) {
   // 描き直してもスクロール位置が飛ばないように覚えておく
   const keepCat = $('#sheet .catpick')?.scrollLeft || 0, keepPanel = $('#sheet .panel')?.scrollTop || 0;
   const amt = +s.amount || 0;
-  const exp = s.type === 'expense', fix = s.type === 'fixed';
+  const exp = s.type === 'expense', fix = s.type === 'fixed', sp = s.type === 'special';
   let hint = fix ? 'プランで引いてあるので、日々の予算は減りません' : '';
+  if (sp) { const c = compute(getPeriod(s.date)), orig = s.id ? S.items.find(x => x.id === s.id) : null;
+    const left = c.remain + (orig && orig.type === 'special' && getPeriod(orig.date).start === c.period.start ? orig.amount : 0) - amt;
+    hint = `日々の予算は減らず、期間の残りから引きます（あと <b class="${left < 0 ? 'neg' : ''}">${yen(Math.floor(left))}</b>）`; }
   if (exp) {
     const c = compute(getPeriod(s.date)), d = c.days.find(x => x.key === s.date);
     const orig = s.id ? S.items.find(x => x.id === s.id) : null;
@@ -636,22 +640,23 @@ function renderSheet(first = false) {
   $('#sheet').innerHTML = `<div class="overlay ${first ? 'anim' : ''}" data-act="close"></div>
   <div class="panel ${first ? 'anim' : ''}" role="dialog" aria-label="記録">
     <div class="grab"></div>
-    <div class="sheet-head"><div class="seg" style="width:270px"><button data-act="stype" data-v="expense" class="${exp ? 'on' : ''}">支出</button>
+    <div class="sheet-head"><div class="seg" style="width:300px;font-size:13px"><button data-act="stype" data-v="expense" class="${exp ? 'on' : ''}">支出</button>
+      <button data-act="stype" data-v="special" class="${sp ? 'on' : ''}">特別出費</button>
       <button data-act="stype" data-v="fixed" class="${fix ? 'on' : ''}">固定費</button>
       <button data-act="stype" data-v="extra" class="${s.type === 'extra' ? 'on' : ''}">臨時収入</button></div>
       <button class="close" data-act="close" aria-label="閉じる">✕</button></div>
     <div class="amount num ${amt ? '' : 'zero'}">${fmt(amt)}<small>円</small></div>
     <div class="hint">${hint || '&nbsp;'}</div>
-    ${exp ? `<div class="catpick">${S.cats.map(c => `<button data-act="scat" data-v="${c.id}" class="${s.cat === c.id ? 'on' : ''}">${c.icon} ${esc(c.name)}</button>`).join('')}</div>`
+    ${exp || sp ? `<div class="catpick">${S.cats.map(c => `<button data-act="scat" data-v="${c.id}" class="${s.cat === c.id ? 'on' : ''}">${c.icon} ${esc(c.name)}</button>`).join('')}</div>`
       : fix ? (S.plan.fixed.length ? `<div class="catpick">${S.plan.fixed.map(f => `<button data-act="sfix" data-v="${f.id}" class="${String(s.fix) === String(f.id) ? 'on' : ''}">🏠 ${esc(f.name || '固定費')}</button>`).join('')}</div>`
         : `<div class="hint">プランに固定費がまだありません</div>`)
       : `<div class="seg" style="margin-bottom:10px"><button data-act="sextra" data-v="spread" class="${s.extraMode !== 'today' ? 'on' : ''}">残りの日に分ける</button>
          <button data-act="sextra" data-v="today" class="${s.extraMode === 'today' ? 'on' : ''}">その日に足す</button></div>`}
-    <div class="memo"><input id="memoIn" placeholder="${exp ? 'メモ（なくてもOK）' : 'メモ（例：ボーナス・返金）'}" value="${esc(s.memo)}">
+    <div class="memo"><input id="memoIn" placeholder="${sp ? 'メモ（例：冠婚葬祭・家電）' : exp ? 'メモ（なくてもOK）' : 'メモ（例：ボーナス・返金）'}" value="${esc(s.memo)}">
       <input id="dateIn" type="date" value="${s.date}"></div>
     <div class="keys">${['1','2','3','4','5','6','7','8','9','00','0'].map(k => `<button data-act="key" data-v="${k}">${k}</button>`).join('')}
       <button class="bs" data-act="bs" aria-label="1文字消す">⌫</button></div>
-    <button class="btn" data-act="ssave" ${amt ? '' : 'disabled'}>✓ ${exp ? esc(cat.name) + 'に' : fix ? esc(fixedName(s.fix)) + 'を' : '臨時収入を'}${s.id ? '更新' : '記録'}</button>
+    <button class="btn" data-act="ssave" ${amt ? '' : 'disabled'}>✓ ${sp ? '特別出費を' : exp ? esc(cat.name) + 'に' : fix ? esc(fixedName(s.fix)) + 'を' : '臨時収入を'}${s.id ? '更新' : '記録'}</button>
     ${s.id ? '<button class="btn danger" style="margin-top:8px" data-act="sdel">この記録を削除</button>' : ''}
   </div>`;
   if ($('#sheet .catpick')) $('#sheet .catpick').scrollLeft = keepCat;
@@ -693,7 +698,7 @@ const ACT = {
   bs: () => { ui.sheet.prefilled = false; ui.sheet.amount = ui.sheet.amount.slice(0, -1); renderSheet(); },
   ssave: () => {
     const s = ui.sheet, amount = +s.amount; if (!amount) return;
-    const data = { type: s.type, amount, cat: s.type === 'expense' ? s.cat : null, fix: s.type === 'fixed' ? s.fix : undefined,
+    const data = { type: s.type, amount, cat: s.type === 'expense' || s.type === 'special' ? s.cat : null, fix: s.type === 'fixed' ? s.fix : undefined,
                    memo: s.memo.trim(), date: s.date, extraMode: s.type === 'extra' ? s.extraMode : undefined };
     const before = S.notify.over && data.type === 'expense' ? leftFor(data.date) : null;
     if (s.id) Object.assign(S.items.find(x => x.id === s.id), data);
@@ -741,8 +746,8 @@ const ACT = {
     const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
     const lines = [['日付', '曜日', '平日/休日', '種別', 'カテゴリ', '金額', 'メモ'].join(',')].concat(
       [...S.items].sort((a, b) => a.date.localeCompare(b.date) || a.ts - b.ts).map(i =>
-        [i.date, WD[P(i.date).getDay()], isOff(i.date) ? '休日' : '平日', i.type === 'expense' ? '支出' : i.type === 'fixed' ? '固定費' : '臨時収入',
-         q(i.type === 'expense' ? catOf(i.cat).name : i.type === 'fixed' ? fixedName(i.fix) : ''), i.amount, q(i.memo)].join(',')));
+        [i.date, WD[P(i.date).getDay()], isOff(i.date) ? '休日' : '平日', i.type === 'expense' ? '支出' : i.type === 'special' ? '特別出費' : i.type === 'fixed' ? '固定費' : '臨時収入',
+         q(i.type === 'expense' || i.type === 'special' ? catOf(i.cat).name : i.type === 'fixed' ? fixedName(i.fix) : ''), i.amount, q(i.memo)].join(',')));
     download(`ひび財布_${todayKey()}.csv`, '﻿' + lines.join('\r\n'), 'text/csv');
   },
   json: () => download(`ひび財布_バックアップ_${todayKey()}.json`, JSON.stringify(S, null, 2), 'application/json'),
