@@ -1,6 +1,8 @@
 name = "hibi-saifu-push"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
 
 # 15分ごとに起動して、朝・夜の通知時刻になった人へ合図を送る
 [triggers]
@@ -9,4 +11,4 @@ crons = ["*/15 * * * *"]
 # 購読情報（宛先と通知時刻）だけを保存する
 [[kv_namespaces]]
 binding = "SUBS"
-id = "REPLACE_WITH_KV_ID"
+id = "febdeb2ae4e949fe88c7cfafaa1cabbf"
