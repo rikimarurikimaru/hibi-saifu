@@ -210,7 +210,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 <div id="sheet"></div>
 
 <script>
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 /* ========== 基本ユーティリティ ========== */
 const $ = s => document.querySelector(s);
 const pad = n => String(n).padStart(2, '0');
@@ -294,7 +294,8 @@ function save() {
   catch { if (storageOk) { storageOk = false; alert('この環境ではデータを保存できません（閉じると消えます）'); } }
 }
 let S = load();
-const catOf = id => S.cats.find(c => c.id === id) || { id, icon: '❔', name: '(削除したカテゴリ)' };
+const fixedName = id => { const f = S.plan.fixed.find(x => String(x.id) === String(id)); return f ? (f.name || '固定費') : '固定費'; };
+const catOf = id =>S.cats.find(c => c.id === id) || { id, icon: '❔', name: '(削除したカテゴリ)' };
 
 /* ========== 期間 ========== */
 function payDate(y, m) {
@@ -337,6 +338,7 @@ function compute(period) {
     const i = idxOf[it.date]; if (i === undefined) continue;
     const d = days[i]; d.items.push(it);
     if (it.type === 'expense') d.spent += it.amount;
+    else if (it.type === 'fixed') continue;          // 固定費の支払いはプランで引いてあるので、日々の予算には影響させない
     else if (it.extraMode === 'today') d.extraToday += it.amount;
     else d.extraSpread += it.amount;
   }
@@ -426,14 +428,15 @@ function render() {
 }
 
 function itemRow(it) {
-  const exp = it.type === 'expense';
-  const c = exp ? catOf(it.cat) : { icon: '✨', name: '臨時収入' };
+  const exp = it.type === 'expense', fix = it.type === 'fixed';
+  const c = exp ? catOf(it.cat) : fix ? { icon: '🏠', name: fixedName(it.fix) } : { icon: '✨', name: '臨時収入' };
   const time = it.ts ? new Date(it.ts).toTimeString().slice(0, 5) : '';
-  const sub = [time, exp ? '' : (it.extraMode === 'today' ? 'その日に足す' : '残りの日に分ける'), it.memo].filter(Boolean).map(esc).join(' · ');
+  const note = exp ? '' : fix ? '固定費・予算から引かない' : (it.extraMode === 'today' ? 'その日に足す' : '残りの日に分ける');
+  const sub = [time, note, it.memo].filter(Boolean).map(esc).join(' · ');
   return `<button class="item" data-act="edit" data-v="${it.id}">
     <span class="ic">${c.icon}</span>
     <span class="main"><div class="t">${esc(c.name)}</div><div class="s">${sub || '&nbsp;'}</div></span>
-    <span class="amt num ${exp ? '' : 'pos'}">${exp ? '' : '+'}${yen(it.amount)}</span></button>`;
+    <span class="amt num ${exp ? '' : fix ? 'sub' : 'pos'}">${exp || fix ? '' : '+'}${yen(it.amount)}</span></button>`;
 }
 
 function vToday() {
@@ -591,7 +594,9 @@ function vPlan() {
           ${pl.fixed.map(f => `<div class="fixrow"><input class="inp name" data-bind="fixed.${f.id}.name" value="${esc(f.name)}" placeholder="名前">
             <input class="inp amt num" type="number" inputmode="numeric" data-bind="fixed.${f.id}.amount" data-num value="${f.amount}">
             <button class="x" data-act="fixdel" data-v="${f.id}" aria-label="削除">✕</button></div>`).join('')}
-          <button class="link" data-act="fixadd" style="padding:8px 0">＋ 固定費を追加</button></div>
+          <button class="link" data-act="fixadd" style="padding:8px 0">＋ 固定費を追加</button>
+          ${(() => { const paid = [...new Set(S.items.filter(i => i.type === 'fixed' && i.date >= c.period.start && i.date <= c.period.end).map(i => fixedName(i.fix)))];
+            return `<div class="sub">支払ったときは記録画面の「固定費」で記録すると、日々の予算から二重に引かれません。${paid.length ? `<br>この期間に支払い済み：<b class="pos">${paid.map(esc).join('・')}</b>` : ''}</div>`; })()}</div>
         <div class="field"><span class="lb">🐷 先取り貯金<small>最初から別にしておく額</small></span><span class="yenwrap"><input class="inp num" type="number" inputmode="numeric" data-bind="saving" data-num value="${pl.saving}">円</span></div>
       </div>
       <div class="result"><div class="sub">自由に使えるお金（${c.n}日分）</div><div class="v num ${fr < 0 ? 'neg' : ''}">${yen(fr)}</div></div>
@@ -679,7 +684,8 @@ function vSet() {
 /* ========== 記録シート ========== */
 function openSheet(opts) {
   const t = todayKey();
-  ui.sheet = { id: null, type: 'expense', amount: '', cat: S.cats[0]?.id, memo: '', date: t, extraMode: 'spread', ...opts };
+  ui.sheet = { id: null, type: 'expense', amount: '', cat: S.cats[0]?.id, fix: S.plan.fixed[0]?.id, memo: '', date: t, extraMode: 'spread', ...opts };
+  if (ui.sheet.fix == null) ui.sheet.fix = S.plan.fixed[0]?.id;
   renderSheet(true);
 }
 function renderSheet(first = false) {
@@ -688,11 +694,12 @@ function renderSheet(first = false) {
   // 描き直してもスクロール位置が飛ばないように覚えておく
   const keepCat = $('#sheet .catpick')?.scrollLeft || 0, keepPanel = $('#sheet .panel')?.scrollTop || 0;
   const amt = +s.amount || 0;
-  const exp = s.type === 'expense';
-  let hint = '';
+  const exp = s.type === 'expense', fix = s.type === 'fixed';
+  let hint = fix ? 'プランで引いてあるので、日々の予算は減りません' : '';
   if (exp) {
     const c = compute(getPeriod(s.date)), d = c.days.find(x => x.key === s.date);
-    if (d) { const before = s.id ? (S.items.find(x => x.id === s.id)?.amount || 0) : 0;
+    const orig = s.id ? S.items.find(x => x.id === s.id) : null;
+    if (d) { const before = orig && orig.type === 'expense' && orig.date === s.date ? orig.amount : 0;
       const left = d.allow - d.spent + before - amt;
       hint = `${s.date === todayKey() ? '今日' : md(s.date)}あと <b class="${left < 0 ? 'neg' : ''}">${yen(Math.floor(left))}</b>`; }
   }
@@ -700,19 +707,22 @@ function renderSheet(first = false) {
   $('#sheet').innerHTML = `<div class="overlay ${first ? 'anim' : ''}" data-act="close"></div>
   <div class="panel ${first ? 'anim' : ''}" role="dialog" aria-label="記録">
     <div class="grab"></div>
-    <div class="sheet-head"><div class="seg" style="width:220px"><button data-act="stype" data-v="expense" class="${exp ? 'on' : ''}">支出</button>
-      <button data-act="stype" data-v="extra" class="${!exp ? 'on' : ''}">臨時収入</button></div>
+    <div class="sheet-head"><div class="seg" style="width:270px"><button data-act="stype" data-v="expense" class="${exp ? 'on' : ''}">支出</button>
+      <button data-act="stype" data-v="fixed" class="${fix ? 'on' : ''}">固定費</button>
+      <button data-act="stype" data-v="extra" class="${s.type === 'extra' ? 'on' : ''}">臨時収入</button></div>
       <button class="close" data-act="close" aria-label="閉じる">✕</button></div>
     <div class="amount num ${amt ? '' : 'zero'}">${fmt(amt)}<small>円</small></div>
     <div class="hint">${hint || '&nbsp;'}</div>
     ${exp ? `<div class="catpick">${S.cats.map(c => `<button data-act="scat" data-v="${c.id}" class="${s.cat === c.id ? 'on' : ''}">${c.icon} ${esc(c.name)}</button>`).join('')}</div>`
+      : fix ? (S.plan.fixed.length ? `<div class="catpick">${S.plan.fixed.map(f => `<button data-act="sfix" data-v="${f.id}" class="${String(s.fix) === String(f.id) ? 'on' : ''}">🏠 ${esc(f.name || '固定費')}</button>`).join('')}</div>`
+        : `<div class="hint">プランに固定費がまだありません</div>`)
       : `<div class="seg" style="margin-bottom:10px"><button data-act="sextra" data-v="spread" class="${s.extraMode !== 'today' ? 'on' : ''}">残りの日に分ける</button>
          <button data-act="sextra" data-v="today" class="${s.extraMode === 'today' ? 'on' : ''}">その日に足す</button></div>`}
     <div class="memo"><input id="memoIn" placeholder="${exp ? 'メモ（なくてもOK）' : 'メモ（例：ボーナス・返金）'}" value="${esc(s.memo)}">
       <input id="dateIn" type="date" value="${s.date}"></div>
     <div class="keys">${['1','2','3','4','5','6','7','8','9','00','0'].map(k => `<button data-act="key" data-v="${k}">${k}</button>`).join('')}
       <button class="bs" data-act="bs" aria-label="1文字消す">⌫</button></div>
-    <button class="btn" data-act="ssave" ${amt ? '' : 'disabled'}>✓ ${exp ? esc(cat.name) + 'に' : '臨時収入を'}${s.id ? '更新' : '記録'}</button>
+    <button class="btn" data-act="ssave" ${amt ? '' : 'disabled'}>✓ ${exp ? esc(cat.name) + 'に' : fix ? esc(fixedName(s.fix)) + 'を' : '臨時収入を'}${s.id ? '更新' : '記録'}</button>
     ${s.id ? '<button class="btn danger" style="margin-top:8px" data-act="sdel">この記録を削除</button>' : ''}
   </div>`;
   if ($('#sheet .catpick')) $('#sheet .catpick').scrollLeft = keepCat;
@@ -737,14 +747,25 @@ const ACT = {
   stripall: () => { ui.stripAll = !ui.stripAll; render(); },
   edit: v => { const it = S.items.find(x => x.id === +v); if (it) openSheet({ ...it, amount: String(it.amount) }); },
   close: closeSheet,
-  stype: v => { ui.sheet.type = v; renderSheet(); },
+  stype: v => {
+    ui.sheet.type = v;
+    if (v === 'fixed' && !ui.sheet.amount) { const f = S.plan.fixed.find(x => String(x.id) === String(ui.sheet.fix)); if (f) { ui.sheet.amount = String(f.amount || ''); ui.sheet.prefilled = true; } }
+    renderSheet();
+  },
   scat: v => { ui.sheet.cat = v; renderSheet(); },
+  sfix: v => {
+    ui.sheet.fix = v; const f = S.plan.fixed.find(x => String(x.id) === v);
+    if (f && (!ui.sheet.amount || ui.sheet.prefilled)) { ui.sheet.amount = String(f.amount || ''); ui.sheet.prefilled = true; }
+    renderSheet();
+  },
   sextra: v => { ui.sheet.extraMode = v; renderSheet(); },
-  key: v => { const s = ui.sheet; const n = (s.amount === '0' ? '' : s.amount) + v; if (n.replace(/^0+/, '').length <= 9) s.amount = n.replace(/^0+/, ''); renderSheet(); },
-  bs: () => { ui.sheet.amount = ui.sheet.amount.slice(0, -1); renderSheet(); },
+  key: v => { const s = ui.sheet; if (s.prefilled) { s.amount = ''; s.prefilled = false; }   // 自動で入れた額は、打ち始めたら置き換える
+    const n = (s.amount === '0' ? '' : s.amount) + v; if (n.replace(/^0+/, '').length <= 9) s.amount = n.replace(/^0+/, ''); renderSheet(); },
+  bs: () => { ui.sheet.prefilled = false; ui.sheet.amount = ui.sheet.amount.slice(0, -1); renderSheet(); },
   ssave: () => {
     const s = ui.sheet, amount = +s.amount; if (!amount) return;
-    const data = { type: s.type, amount, cat: s.type === 'expense' ? s.cat : null, memo: s.memo.trim(), date: s.date, extraMode: s.type === 'extra' ? s.extraMode : undefined };
+    const data = { type: s.type, amount, cat: s.type === 'expense' ? s.cat : null, fix: s.type === 'fixed' ? s.fix : undefined,
+                   memo: s.memo.trim(), date: s.date, extraMode: s.type === 'extra' ? s.extraMode : undefined };
     if (s.id) Object.assign(S.items.find(x => x.id === s.id), data);
     else S.items.push({ id: Date.now(), ts: Date.now(), ...data });
     save(); closeSheet(); render();
@@ -764,8 +785,8 @@ const ACT = {
     const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
     const lines = [['日付', '曜日', '平日/休日', '種別', 'カテゴリ', '金額', 'メモ'].join(',')].concat(
       [...S.items].sort((a, b) => a.date.localeCompare(b.date) || a.ts - b.ts).map(i =>
-        [i.date, WD[P(i.date).getDay()], isOff(i.date) ? '休日' : '平日', i.type === 'expense' ? '支出' : '臨時収入',
-         q(i.type === 'expense' ? catOf(i.cat).name : ''), i.amount, q(i.memo)].join(',')));
+        [i.date, WD[P(i.date).getDay()], isOff(i.date) ? '休日' : '平日', i.type === 'expense' ? '支出' : i.type === 'fixed' ? '固定費' : '臨時収入',
+         q(i.type === 'expense' ? catOf(i.cat).name : i.type === 'fixed' ? fixedName(i.fix) : ''), i.amount, q(i.memo)].join(',')));
     download(`ひび財布_${todayKey()}.csv`, '﻿' + lines.join('\r\n'), 'text/csv');
   },
   json: () => download(`ひび財布_バックアップ_${todayKey()}.json`, JSON.stringify(S, null, 2), 'application/json'),
