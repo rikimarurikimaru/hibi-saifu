@@ -123,8 +123,7 @@ function compute(period) {
     if (rest < 0) short += -rest;
   }
 
-  // 金額指定のとき、指定額の合計より手元のお金が多ければ、その差は「予備」。
-  // 特別出費はここから引く。週の中で引ききれなかった使いすぎも、ここから引く
+  // 金額指定のとき、指定額の合計より手元のお金が多ければ、その差は「予備」。特別出費はここから引く
   let buffer = amountMode ? free - sum(days, d => d.base) - specialTotal : 0;
   if (buffer < 0) { short += -buffer; buffer = 0; }
   const fromBuffer = amt => { const x = Math.min(buffer, amt); buffer -= x; return amt - x; };
@@ -156,9 +155,6 @@ function compute(period) {
   days.forEach((d, k) => { if (d.extraSpread && !spreadTo(adj, d.extraSpread, k, fixedMode)) d.extraToday += d.extraSpread; });
   // 「明日」に回す先。平日固定なら次の休日
   const nextIdx = i => { for (let j = i + 1; j < n; j++) if (!fixedMode || days[j].off) return j; return -1; };
-  // 金額指定：同じ週（月〜日）の、同じ種類（平日なら平日、休日なら休日）の残りの日
-  const weekOf = k => addDays(k, -((P(k).getDay() + 6) % 7));
-  const sameWeek = i => days.filter((x, j) => j > i && x.off === days[i].off && weekOf(x.key) === weekOf(days[i].key));
 
   days.forEach((d, i) => {
     let a = d.base + adj[i];
@@ -167,22 +163,10 @@ function compute(period) {
       if (s && !spreadTo(adj, -s, i + 1, true)) short += s;
     }
     d.allow = a + d.extraToday;
+    d.diff = d.allow - d.spent;                     // その日の結果（＋なら余り、−なら使いすぎ）
+    if (amountMode) return;                          // 金額指定：毎日決まった額。余りも使いすぎも持ち越さない
     let r = d.allow - used(d, i);
     if (!r) return;
-    if (amountMode) {
-      const rule = r > 0 ? pl.surplus : pl.deficit;
-      if (r > 0 && rule === 'save') { saved += r; return; }
-      const to = sameWeek(i), tot = sum(to, x => x.w);
-      if (to.length && rule === 'next') adj[days.indexOf(to[0])] += r;
-      else if (to.length && tot) to.forEach(x => adj[days.indexOf(x)] += r * x.w / tot);
-      else if (r > 0) buffer += r;                   // 週の終わりに余った分は、期間の残りとして手元に残る
-      else {                                         // 週の中で引ききれない使いすぎは、次の週の全部の日から均等に引く
-        const nw = days.filter(x => weekOf(x.key) === addDays(weekOf(d.key), 7));
-        if (nw.length) nw.forEach(x => adj[days.indexOf(x)] += r / nw.length);
-        else short += fromBuffer(-r);                // 次の週が期間にないときは、期間の残りから引く
-      }
-      return;
-    }
     const rule = r > 0 ? pl.surplus : pl.deficit;
     if (r > 0 && rule === 'save') { saved += r; return; }    // 余った分は貯金
     let ok = false;
@@ -195,6 +179,7 @@ function compute(period) {
   const fw = days.find(d => !d.off), fo = days.find(d => d.off);
   return { period, days, n, free, extras, total: free + extras, spent, special: specialTotal, saved, short,
            remain: free + extras - spent - specialTotal - saved, todayIdx, buffer,
+           diffSum: sum(days.slice(0, Math.max(0, todayIdx)), d => d.diff),   // 昨日までの±の合計
            nW, nO: n - nW,
            baseW: fw ? fw.base : 0, baseO: fo ? fo.base : 0 };
 }

@@ -211,7 +211,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '2.1';
+const APP_VERSION = '2.2';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = '';   // サーバー公開後にURLを入れる（空のあいだは通知の設定を隠す）
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
@@ -301,6 +301,7 @@ function itemRow(it) {
     <span class="amt num ${exp || sp ? '' : fix ? 'sub' : 'pos'}">${exp || fix || sp ? '' : '+'}${yen(it.amount)}</span></button>`;
 }
 
+const pm = n => (n > 0 ? '+' : n < 0 ? '−' : '±') + fmt(Math.abs(n)) + '円';   // ±表示
 function vToday() {
   const t = todayKey();
   const c = compute(getPeriod(t));
@@ -341,6 +342,9 @@ function vToday() {
         ${c.fixed && !poolDay ? `<div>休日のお金<br><b class="num offc">${yen(Math.floor(c.pool))}</b></div>`
           : `<div>期間の残り<br><b class="num">${yen(Math.floor(c.remain))}</b></div>`}
       </div>
+      ${S.plan.dayMode === 'amount' && i > 0 ? `<div class="between sub" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)">
+        <span>昨日（${dayLabel(c.days[i - 1].key)}） <b class="num ${c.days[i - 1].diff < 0 ? 'neg' : 'pos'}">${pm(Math.round(c.days[i - 1].diff))}</b></span>
+        <span>昨日までの合計 <b class="num ${c.diffSum < 0 ? 'neg' : 'pos'}">${pm(Math.round(c.diffSum))}</b></span></div>` : ''}
     </div>
     ${c.short > 0.5 ? `<button class="banner" style="background:var(--danger-soft)" data-act="tab" data-v="plan">⚠️ ${c.fixed ? '休日に使えるお金がなくなり、平日の分まで' : S.plan.dayMode === 'amount' ? '期間のお金が' : '平日の予算を守ると、休日から引ききれず'}<b class="neg">${yen(Math.ceil(c.short))}</b>足りなくなる見込みです <span class="link">プランを見る ›</span></button>` : ''}
     ${tomorrow ? `<div class="card" style="padding:14px 16px">
@@ -373,7 +377,7 @@ function vHist() {
     const st = past && (d.spent || d.key < t) ? (d.spent > d.allow + 0.5 ? 'over' : 'ok') : '';
     return `<button class="${d.off ? 'offd' : ''} ${st} ${d.key === t ? 'today' : ''} ${ui.selDay === d.key ? 'sel' : ''}" data-act="hday" data-v="${d.key}">
       <span class="n">${P(d.key).getDate() === 1 || d.key === p.start ? (P(d.key).getMonth() + 1) + '/' : ''}${P(d.key).getDate()}</span>
-      <span class="a num">${d.spent ? fmt(d.spent) : ''}</span></button>`;
+      <span class="a num">${S.plan.dayMode === 'amount' && d.key < t ? pm(Math.round(d.diff)).replace('円', '') : d.spent ? fmt(d.spent) : ''}</span></button>`;
   }));
   const head = `<div class="card">
     <div class="pnav"><button data-act="hoff" data-v="-1">‹</button>
@@ -508,7 +512,12 @@ function vPlan() {
         <div class="field"><span class="lb">土日祝は前の営業日</span>${toggle('payAdjust')}</div></div>` : ''}
     </div>
 
-    ${pl.dayMode === 'fixed' ? `
+    ${pl.dayMode === 'amount' ? `
+    <div class="section-label">余り・使いすぎ</div>
+    <div class="card"><div class="sub" style="color:var(--text)">毎日この額で固定です。余っても使いすぎても、次の日には持ち越しません。<br>
+      1日の結果（＋◯円 / −◯円）は、ホームと「ふりかえり」のカレンダーで見られます。<br>
+      大きな出費は記録のとき「特別出費」を選ぶと、日々の額ではなく期間の残りから引きます。</div></div>`
+    : pl.dayMode === 'fixed' ? `
     <div class="section-label">平日に余ったら</div>
     <div class="card" style="padding-top:8px">
       <button class="opt ${pl.surplus !== 'save' ? 'on' : ''}" data-act="set" data-k="surplus" data-v="spread"><span class="dot"></span><span><div class="t">休日のお金に回す</div><div class="s">平日に使わなかった分が、休日に使えるお金に足されます。</div></span></button>
