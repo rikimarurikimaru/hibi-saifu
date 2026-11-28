@@ -1,7 +1,7 @@
 // オフラインでも開けるようにキャッシュする。
 // オンライン時はブラウザのHTTPキャッシュも通さず、常に最新を取りに行く。
 // あわせて、サーバーからの「合図」（中身なしのプッシュ）を受けて、端末内のデータから通知を作る。
-const VERSION = '2.3';
+const VERSION = '3.0';
 const CACHE = 'hibi-saifu-' + VERSION;
 const FILES = ['./', './index.html', './core.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
@@ -48,22 +48,15 @@ function buildMessage(data) {
   const d = c.days[c.todayIdx];
   const tm = c.days[c.todayIdx + 1];
   const morning = new Date().getHours() < 12;
-  const label = dayLabel(t);
-  const poolDay = c.fixed && d.off;
-  const left = poolDay ? c.pool : d.allow - d.spent;
-  const leftText = left < 0 ? `${yen(-left)}オーバー` : `あと${yen(Math.floor(left))}`;
-  if (morning) {
-    if (poolDay) return { title: `おはよう｜今日は${label}`, body: `休日に使えるお金は${leftText}（残り${c.offLeft}日）` };
-    const extra = c.fixed ? `\n休日のお金 あと${yen(Math.floor(c.pool))}` : '';
-    return { title: `おはよう｜今日（${label}）は${yen(Math.floor(d.allow))}`, body: `今日使えるのは${leftText}${extra}` };
-  }
-  let next = '';
-  if (tm) next = c.fixed && tm.off
-    ? (poolDay ? `明日も休日（休日は残り${c.offLeft - 1}日）` : `明日は休日。休日のお金 あと${yen(Math.floor(c.pool))}`)
-    : `明日（${dayLabel(tm.key)}）は${yen(Math.floor(tm.allow))}`;
-  else next = '明日から新しい期間です';
-  if (poolDay) return { title: `今日のまとめ｜使った${yen(d.spent)}`, body: `休日に使えるお金 ${leftText}\n${next}` };
-  return { title: `今日のまとめ｜${leftText}`, body: `使った${yen(d.spent)} / 予算${yen(Math.floor(d.allow))}\n${next}` };
+  const left = d.budget - d.spent;
+  const leftText = left < 0 ? `${yen(-left)}オーバー` : `あと${yen(left)}`;
+  const warn = c.need > 0 ? `\n⚠️ 生活費が${yen(c.need)}足りません。予算の見直しを` : '';
+  if (morning)
+    return { title: `おはよう｜今日（${dayLabel(t)}）の予算は${yen(d.budget)}`,
+             body: `余裕資金 ${yen(c.buffer)} / 貯金見込み ${yen(c.savingForecast)}${warn}` };
+  const next = tm ? `明日（${dayLabel(tm.key)}）の予算は${yen(tm.budget)}` : '明日から新しい月の予算です';
+  return { title: `今日のまとめ｜${leftText}`,
+           body: `使った${yen(d.spent)} / 予算${yen(d.budget)}${left > 0 ? '（余りは余裕資金へ）' : left < 0 ? '（余裕資金から補います）' : ''}\n${next}${warn}` };
 }
 
 self.addEventListener('push', e => {

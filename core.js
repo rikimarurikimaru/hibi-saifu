@@ -66,144 +66,103 @@ function shiftPeriod(p, n) {
   return p;
 }
 
-/* ========== 予算計算 ==========
-   各日に「重み」をつける（平日=1, 休日=倍率。金額指定なら金額そのもの）。
-   自由に使えるお金を重みで配分し、余り/使いすぎをルールに沿って振り分ける。 */
+/* ========== 予算の計算（仕様書 v1） ==========
+   期間（＝この家計簿の「月」）は 給料日〜次の給料日の前日。
+   生活費予算 L = 月給 − 固定費 − 貯金目標。これを 平日:休日 = 平日額:休日額 の比率で日ごとに配る（合計はちょうど L）。
+
+   お金の考え方（二重に数えないよう、すべてここから出す）
+     raw = L + 臨時収入 − 終わった日の通常支出 − 今日以降の Σmax(日予算, 通常支出) − 特別支出
+     余裕資金   = max(0, raw)      … 節約した分。使いすぎ・特別支出はまずここから
+     貯金見込み = 貯金目標 + raw   … 余裕資金で払えない分はここが減る。期間が終わると余裕資金も貯金になる
+   今日の予算の残りは、今日が終わるまで余裕資金に入れない（使いすぎは、すぐに余裕資金から引く）。 */
+
+// 期間ごとの設定。終わった期間は、そのときの設定を保存しておき（S.history）、あとで設定を変えても過去は変わらない
+function planFor(start) {
+  const h = S.history && S.history[start];
+  if (h) return h;
+  const pl = S.plan;
+  return { income: +pl.income || 0, fixed: sum(pl.fixed, f => +f.amount || 0), saving: +pl.saving || 0,
+           weekdayAmt: +pl.weekdayAmt || 0, holidayAmt: +pl.holidayAmt || 0 };
+}
 const fixedTotal = () => sum(S.plan.fixed, f => +f.amount || 0);
-const freeMoney = () => S.plan.income - fixedTotal() - S.plan.saving;
+const lifeBudget = p => p.income - p.fixed - p.saving;
+
+// total を重みの比率で整数円に配る（端数は大きい順に1円ずつ。合計はちょうど total）
+function allocate(total, weights) {
+  const W = sum(weights);
+  if (!weights.length) return [];
+  if (W <= 0) weights = weights.map(() => 1);
+  const Wt = sum(weights);
+  const raw = weights.map(w => total * w / Wt);
+  const out = raw.map(Math.floor);
+  let rest = total - sum(out);
+  raw.map((v, i) => [v - out[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1])
+     .forEach(([, i]) => { if (rest > 0) { out[i]++; rest--; } });
+  return out;
+}
+
 function compute(period) {
-  const pl = S.plan, t = todayKey();
-  const keys = range(period.start, period.end);
-  const n = keys.length;
-  const days = keys.map(k => {
-    const off = isOff(k);
-    const w = pl.dayMode === 'ratio' ? (off ? pl.ratio : 1) : pl.dayMode === 'fixed' ? 1 : (off ? pl.holidayAmt : pl.weekdayAmt);
-    return { key: k, off, w: Math.max(0, +w || 0), spent: 0, special: 0, extraSpread: 0, extraToday: 0, items: [] };
-  });
+  const t = todayKey();
+  const p = planFor(period.start);
+  const keys = range(period.start, period.end), n = keys.length;
+  const L = lifeBudget(p);
+  const days = keys.map(k => ({ key: k, off: isOff(k), spent: 0, special: 0, extra: 0, items: [] }));
   const idxOf = {}; days.forEach((d, i) => idxOf[d.key] = i);
-  // 使いすぎの調整（ユーザーが「調整する」を選んだ分）。対象の日の額を均等に減らす
-  if (pl.dayMode === 'amount') for (const a of (S.adjusts || [])) for (const k of a.days) {
-    const i = idxOf[k]; if (i !== undefined) days[i].uadj = (days[i].uadj || 0) + a.amount / a.days.length;
-  }
   for (const it of S.items) {
     const i = idxOf[it.date]; if (i === undefined) continue;
     const d = days[i]; d.items.push(it);
-    if (it.type === 'expense') d.spent += it.amount;
-    else if (it.type === 'special') d.special += it.amount;   // 特別出費：日々の予算ではなく、期間の残りから引く
-    else if (it.type === 'fixed') continue;          // 固定費の支払いはプランで引いてあるので、日々の予算には影響させない
-    else if (it.extraMode === 'today') d.extraToday += it.amount;
-    else d.extraSpread += it.amount;
+    const a = Math.round(+it.amount || 0);
+    if (it.type === 'expense') d.spent += a;          // 通常支出
+    else if (it.type === 'special') d.special += a;   // 特別支出（通常生活費とは別）
+    else if (it.type === 'extra') d.extra += a;       // 臨時収入 → 余裕資金へ
+    // 'fixed'（固定費の支払い）は月給から先に引いてあるので、ここでは数えない
   }
-  const W = sum(days, d => d.w) || 1;
-  // 期間に使えるお金は常に「収入 − 固定費 − 先取り貯金」。金額指定のときは、日々の額だけ指定どおりにする
-  const free = freeMoney();
-  const amountMode = pl.dayMode === 'amount';
-  const fixedMode = pl.dayMode === 'fixed';   // 平日は常に指定額。余り・使いすぎ・臨時収入はすべて休日で調整
-  const suf = new Array(n + 1).fill(0), sufOff = new Array(n + 1).fill(0);
-  for (let i = n - 1; i >= 0; i--) { suf[i] = suf[i + 1] + days[i].w; sufOff[i] = sufOff[i + 1] + (days[i].off ? days[i].w : 0); }
-  // 平日の最低額は「倍率で自動」のときだけ（金額指定は指定額そのもの。使いすぎは同じ週の平日で調整する）
-  const floor = (fixedMode || amountMode) ? 0 : Math.max(0, +pl.minWeekday || 0);
-  const specialTotal = sum(days, d => d.special);
-  let short = 0, saved = 0;
-  // from日目以降に amt を重みで配る（offOnly なら休日だけ）。配り先がなければ false
-  const spreadTo = (arr, amt, from, offOnly) => {
-    const tot = offOnly ? sufOff[from] : suf[from];
-    if (!tot) return false;
-    for (let j = from; j < n; j++) if (!offOnly || days[j].off) arr[j] += amt * days[j].w / tot;
-    return true;
-  };
-
-  // 基本の配分（平日の最低額を下回るなら、平日を最低額にして残りを休日へ）
-  days.forEach(d => d.base = amountMode ? d.w : free * d.w / W);
-  const nW = days.filter(d => !d.off).length;
-  if (fixedMode) {
-    const nO = n - nW, rest = free - pl.weekdayAmt * nW;
-    days.forEach(d => d.base = d.off ? (nO ? Math.max(0, rest) / nO : 0) : pl.weekdayAmt);
-    if (rest < 0) short += -rest;
-  }
-  else if (floor && nW && days.find(d => !d.off).base < floor) {
-    const rest = free - floor * nW, offW = sum(days.filter(d => d.off), d => d.w);
-    days.forEach(d => d.base = d.off ? (offW ? Math.max(0, rest) * d.w / offW : 0) : floor);
-    if (rest < 0) short += -rest;
-  }
-
-  // 金額指定のとき、指定額の合計より手元のお金が多ければ、その差は「予備」。特別出費はここから引く
-  let buffer = amountMode ? free - sum(days, d => d.base) - specialTotal : 0;
-  if (buffer < 0) { short += -buffer; buffer = 0; }
-  const fromBuffer = amt => { const x = Math.min(buffer, amt); buffer -= x; return amt - x; };
+  // 日予算：比率で配分 → 再計算を適用した日はその額
+  const base = allocate(Math.max(0, L), days.map(d => d.off ? p.holidayAmt : p.weekdayAmt));
+  const ovs = (S.overrides || []).filter(o => o.start === period.start);
+  days.forEach((d, i) => {
+    d.base = base[i];
+    d.budget = d.base;
+    for (const o of ovs) if (o.map[d.key] !== undefined) d.budget = o.map[d.key];
+    d.diff = d.budget - d.spent;     // その日の結果（＋節約 / −使いすぎ）
+    d.allow = d.budget;              // 通知などの古い呼び名
+  });
 
   let todayIdx = keys.indexOf(t); if (todayIdx < 0) todayIdx = t > period.end ? n : -1;
-
-  // 平日固定：平日は毎日決まった額。休日は1日ごとの上限なしで「休日に使えるお金」をまとめて持つ
-  if (fixedMode) {
-    days.forEach((d, i) => {
-      if (d.off) { d.pool = true; d.allow = d.spent; return; }   // 休日は「予算超え」の判定をしない
-      d.allow = pl.weekdayAmt + d.extraToday;
-      const r = d.allow - d.spent;
-      if (i < todayIdx && r > 0 && pl.surplus === 'save') saved += r;   // 平日の余りを貯金に回す場合
-    });
-    const extras = sum(days, d => d.extraSpread + d.extraToday);
-    const spent = sum(days, d => d.spent);
-    const remain = free + extras - spent - specialTotal - saved;
-    // これからの平日のために取っておく額（今日が平日なら今日の残りも）
-    const reserve = sum(days.filter((d, i) => !d.off && i >= todayIdx), d => Math.max(0, d.allow - d.spent));
-    const pool = remain - reserve;
-    return { period, days, n, free, extras, total: free + extras, spent, special: specialTotal, saved, remain, todayIdx, fixed: true,
-             pool, poolStart: free - pl.weekdayAmt * nW, short: pool < 0 ? -pool : 0,
-             offLeft: days.filter((d, i) => d.off && i >= todayIdx).length,
-             nW, nO: n - nW, baseW: pl.weekdayAmt, baseO: 0 };
-  }
-  // 今日以降は「予算を使い切る（超えたら実際の額）」前提で見込みを出す
-  const used = (d, i) => i >= todayIdx ? Math.max(d.spent, d.allow) : d.spent;
-  const adj = new Array(n).fill(0);
-  days.forEach((d, k) => { if (d.extraSpread && !spreadTo(adj, d.extraSpread, k, fixedMode)) d.extraToday += d.extraSpread; });
-  // 「明日」に回す先。平日固定なら次の休日
-  const nextIdx = i => { for (let j = i + 1; j < n; j++) if (!fixedMode || days[j].off) return j; return -1; };
-
-  days.forEach((d, i) => {
-    let a = d.base + adj[i];
-    if (floor && !d.off && a < floor) {          // 平日は最低額を守り、足りない分は残りの休日から引く
-      const s = fromBuffer(floor - a); a = floor;
-      if (s && !spreadTo(adj, -s, i + 1, true)) short += s;
-    }
-    d.plan = a + d.extraToday;                      // 予定の額（調整前）
-    d.allow = d.plan - (d.uadj || 0);
-    d.diff = d.allow - d.spent;                     // その日の結果（＋なら余り、−なら使いすぎ）
-    if (amountMode) return;                          // 金額指定：毎日決まった額。余りも使いすぎも持ち越さない
-    let r = d.allow - used(d, i);
-    if (!r) return;
-    const rule = r > 0 ? pl.surplus : pl.deficit;
-    if (r > 0 && rule === 'save') { saved += r; return; }    // 余った分は貯金
-    let ok = false;
-    if (rule === 'next') { const j = nextIdx(i); if (j >= 0) { adj[j] += r; ok = true; } }
-    else ok = spreadTo(adj, r, i + 1, fixedMode);
-    if (!ok && r < 0) short += -r;                            // 引く先がない使いすぎ
-  });
-  const extras = sum(days, d => d.extraSpread + d.extraToday);
-  const spent = sum(days, d => d.spent);
-  const fw = days.find(d => !d.off), fo = days.find(d => d.off);
-  return { period, days, n, free, extras, total: free + extras, spent, special: specialTotal, saved, short,
-           remain: free + extras - spent - specialTotal - saved, todayIdx, buffer,
-           diffSum: sum(days.slice(0, Math.max(0, todayIdx)), d => d.diff),   // 昨日までの±の合計
-           nW, nO: n - nW,
-           baseW: fw ? fw.base : 0, baseO: fo ? fo.base : 0 };
+  const past = days.filter((d, i) => i < todayIdx), rest = days.filter((d, i) => i >= todayIdx);
+  const normalSpent = sum(days, d => d.spent), specialSpent = sum(days, d => d.special), extras = sum(days, d => d.extra);
+  const normalRaw = L + extras - sum(past, d => d.spent) - sum(rest, d => Math.max(d.budget, d.spent));
+  const raw = normalRaw - specialSpent;
+  const typical = off => { const v = days.filter(d => d.off === off).map(d => d.base); return v.length ? Math.min(...v) : 0; };
+  return {
+    period, plan: p, days, n, todayIdx,
+    life: L, extras, normalSpent, specialSpent,
+    normalLeft: L + extras - normalSpent,                 // 今月の通常生活費の残高（特別支出では減らない）
+    raw, buffer: Math.max(0, raw),                        // 余裕資金
+    savingTarget: p.saving, savingForecast: p.saving + raw, // 貯金見込み（終わった期間なら実績）
+    need: Math.max(0, -normalRaw),                        // 残りの日の予算に足りない額（再計算の提案）
+    restBudget: sum(rest, d => d.budget),
+    nW: days.filter(d => !d.off).length, nO: days.filter(d => d.off).length,
+    baseW: typical(false), baseO: typical(true),
+    overridden: ovs.length > 0, ended: todayIdx >= n,
+  };
 }
+
+// 予算の再計算案。mode: 'ratio'（平日と休日の比率を保つ）/ 'even'（節約モード：毎日同じ額）
+// 今日から期間の最後まで、まだ使えるお金（通常生活費の残り）を配り直す
+function recalcPlan(c, mode) {
+  const from = Math.max(0, c.todayIdx);
+  const rest = c.days.slice(from);
+  if (!rest.length) return null;
+  const money = c.life + c.extras - sum(c.days.slice(0, from), d => d.spent);
+  const p = c.plan;
+  const amts = allocate(Math.max(0, money), rest.map(d => mode === 'even' ? 1 : (d.off ? p.holidayAmt : p.weekdayAmt)));
+  const map = {}; rest.forEach((d, i) => map[d.key] = amts[i]);
+  const pick = off => { const v = rest.filter(d => d.off === off).map(d => map[d.key]); return v.length ? Math.min(...v) : null; };
+  // 再計算しても足りない額（もう使える額がない／今日以降すでに使った額のほうが多い）
+  const short = Math.max(0, sum(rest, d => d.spent) - Math.max(0, money), -money);
+  return { mode, from: rest[0].key, map, money, weekday: pick(false), holiday: pick(true), days: rest.length,
+           short, savingForecast: c.savingTarget + money - sum(rest, d => Math.max(map[d.key], d.spent)) - c.specialSpent };
+}
+
 const dayLabel = k => isWeekend(k) ? '休日' : (isHoliday(k) ? '祝日' : '平日');
-
-/* ========== 使いすぎの警告（金額指定） ========== */
-const weekOf = k => addDays(k, -((P(k).getDay() + 6) % 7));   // その週の月曜
-// 今週（月〜今日）と今日、予定よりいくら多く使ったか。pending はまだ調整していない分
-function overStatus(c) {
-  const i = c.todayIdx, d = c.days[i];
-  if (S.plan.dayMode !== 'amount' || !d) return null;
-  const t = d.key, wk = weekOf(t);
-  const wdays = c.days.filter(x => weekOf(x.key) === wk && x.key <= t);
-  const over = x => x.spent - x.plan;
-  const week = Math.max(0, sum(wdays.filter(x => x.key < t), over) + Math.max(0, over(d)));
-  const today = Math.max(0, over(d));
-  const planned = sum((S.adjusts || []).filter(a => a.from === wk), a => a.amount * a.days.filter(k => k > t).length / a.days.length);
-  const restWeek = c.days.filter(x => weekOf(x.key) === wk && x.key > t).map(x => x.key);
-  const nextWeek = c.days.filter(x => weekOf(x.key) === addDays(wk, 7)).map(x => x.key);
-  return { week, today, pending: Math.max(0, week - planned), planned, restWeek, nextWeek, wk,
-           mine: (S.adjusts || []).filter(a => a.from === wk) };
-}
