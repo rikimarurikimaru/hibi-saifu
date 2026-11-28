@@ -1,7 +1,7 @@
 // オフラインでも開けるようにキャッシュする。
 // オンライン時はブラウザのHTTPキャッシュも通さず、常に最新を取りに行く。
 // あわせて、サーバーからの「合図」（中身なしのプッシュ）を受けて、端末内のデータから通知を作る。
-const VERSION = '3.2';
+const VERSION = '4.0';
 const CACHE = 'hibi-saifu-' + VERSION;
 const FILES = ['./', './index.html', './core.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
@@ -45,18 +45,16 @@ function buildMessage(data) {
   self.S = data;
   const t = todayKey();
   const c = compute(getPeriod(t));
-  const d = c.days[c.todayIdx];
+  const d = c.days[c.todayIdx], w = c.week;
   const tm = c.days[c.todayIdx + 1];
   const morning = new Date().getHours() < 12;
   const left = d.budget - d.spent;
-  const leftText = left < 0 ? `${yen(-left)}オーバー` : `あと${yen(left)}`;
-  const warn = c.need > 0 ? `\n⚠️ 生活費が${yen(c.need)}足りません。予算の見直しを` : '';
+  const weekText = `今週の残り ${yen(w.left)}`;
   if (morning)
-    return { title: `おはよう｜今日（${dayLabel(t)}）の予算は${yen(d.budget)}`,
-             body: `今週の残り ${yen(c.week.left)}（${c.week.daysLeft}日） / ${goalText(c.plan).forecast} ${yen(c.savingForecast)}${warn}` };
-  const next = tm ? `明日（${dayLabel(tm.key)}）の予算は${yen(tm.budget)}` : '明日から新しい月の予算です';
-  return { title: left < 0 ? `今日のまとめ｜目安を${yen(-left)}超過` : `今日のまとめ｜目安より${yen(left)}少なく使いました`,
-           body: `使った${yen(d.spent)} / 目安${yen(d.budget)}\n今週の残り ${yen(c.week.left)}（あと${c.week.daysLeft - 1}日）\n${next}${warn}` };
+    return { title: `おはよう｜今日の目標は${yen(d.budget)}`, body: `${weekText}（あと${w.daysLeft}日） / 今月の残額 ${yen(c.left)}` };
+  const next = tm ? `明日（${dayLabel(tm.key)}）の目標は${yen(tm.budget)}` : '明日から新しい月です';
+  return { title: left < 0 ? `今日のまとめ｜${yen(-left)}オーバー` : `今日のまとめ｜目標まであと${yen(left)}`,
+           body: `支出${yen(d.spent)} / 目標${yen(d.budget)}\n${weekText} / 今月の残額 ${yen(c.left)}\n${next}` };
 }
 
 self.addEventListener('push', e => {
