@@ -1,6 +1,6 @@
 // オフラインでも開けるようにキャッシュする。
 // オンライン時はブラウザのHTTPキャッシュも通さず、常に最新を取りに行く。
-const VERSION = '1.5';
+const VERSION = '1.6';
 const CACHE = 'hibi-saifu-' + VERSION;
 const FILES = ['./', './index.html', './manifest.webmanifest', './icons/icon.svg', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 

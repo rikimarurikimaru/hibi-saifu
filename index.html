@@ -210,7 +210,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 <div id="sheet"></div>
 
 <script>
-const APP_VERSION = '1.5';
+const APP_VERSION = '1.6';
 /* ========== 基本ユーティリティ ========== */
 const $ = s => document.querySelector(s);
 const pad = n => String(n).padStart(2, '0');
@@ -329,7 +329,7 @@ function compute(period) {
   const n = keys.length;
   const days = keys.map(k => {
     const off = isOff(k);
-    const w = pl.dayMode === 'ratio' ? (off ? pl.ratio : 1) : (off ? pl.holidayAmt : pl.weekdayAmt);
+    const w = pl.dayMode === 'ratio' ? (off ? pl.ratio : 1) : pl.dayMode === 'fixed' ? 1 : (off ? pl.holidayAmt : pl.weekdayAmt);
     return { key: k, off, w: Math.max(0, +w || 0), spent: 0, extraSpread: 0, extraToday: 0, items: [] };
   });
   const idxOf = {}; days.forEach((d, i) => idxOf[d.key] = i);
@@ -343,10 +343,11 @@ function compute(period) {
   const W = sum(days, d => d.w) || 1;
   // 期間に使えるお金は常に「収入 − 固定費 − 先取り貯金」。金額指定のときは、日々の額だけ指定どおりにする
   const free = freeMoney();
-  const amountMode = pl.dayMode !== 'ratio';
+  const amountMode = pl.dayMode === 'amount';
+  const fixedMode = pl.dayMode === 'fixed';   // 平日は常に指定額。余り・使いすぎ・臨時収入はすべて休日で調整
   const suf = new Array(n + 1).fill(0), sufOff = new Array(n + 1).fill(0);
   for (let i = n - 1; i >= 0; i--) { suf[i] = suf[i + 1] + days[i].w; sufOff[i] = sufOff[i + 1] + (days[i].off ? days[i].w : 0); }
-  const floor = Math.max(0, +pl.minWeekday || 0);
+  const floor = fixedMode ? 0 : Math.max(0, +pl.minWeekday || 0);
   let short = 0, saved = 0;
   // from日目以降に amt を重みで配る（offOnly なら休日だけ）。配り先がなければ false
   const spreadTo = (arr, amt, from, offOnly) => {
@@ -359,7 +360,12 @@ function compute(period) {
   // 基本の配分（平日の最低額を下回るなら、平日を最低額にして残りを休日へ）
   days.forEach(d => d.base = amountMode ? d.w : free * d.w / W);
   const nW = days.filter(d => !d.off).length;
-  if (amountMode) { if (floor) days.forEach(d => { if (!d.off) d.base = Math.max(d.base, floor); }); }
+  if (fixedMode) {
+    const nO = n - nW, rest = free - pl.weekdayAmt * nW;
+    days.forEach(d => d.base = d.off ? (nO ? Math.max(0, rest) / nO : 0) : pl.weekdayAmt);
+    if (rest < 0) short += -rest;
+  }
+  else if (amountMode) { if (floor) days.forEach(d => { if (!d.off) d.base = Math.max(d.base, floor); }); }
   else if (floor && nW && days.find(d => !d.off).base < floor) {
     const rest = free - floor * nW, offW = sum(days.filter(d => d.off), d => d.w);
     days.forEach(d => d.base = d.off ? (offW ? Math.max(0, rest) * d.w / offW : 0) : floor);
@@ -370,7 +376,9 @@ function compute(period) {
   // 今日以降は「予算を使い切る（超えたら実際の額）」前提で見込みを出す
   const used = (d, i) => i >= todayIdx ? Math.max(d.spent, d.allow) : d.spent;
   const adj = new Array(n).fill(0);
-  days.forEach((d, k) => { if (d.extraSpread) spreadTo(adj, d.extraSpread, k, false); });
+  days.forEach((d, k) => { if (d.extraSpread && !spreadTo(adj, d.extraSpread, k, fixedMode)) d.extraToday += d.extraSpread; });
+  // 「明日」に回す先。平日固定なら次の休日
+  const nextIdx = i => { for (let j = i + 1; j < n; j++) if (!fixedMode || days[j].off) return j; return -1; };
 
   days.forEach((d, i) => {
     let a = d.base + adj[i];
@@ -380,15 +388,13 @@ function compute(period) {
     }
     d.allow = a + d.extraToday;
     const r = d.allow - used(d, i);
-    if (i === n - 1 || !r) return;
-    if (r > 0) {                                   // 余った
-      if (pl.surplus === 'save') saved += r;
-      else if (pl.surplus === 'next') adj[i + 1] += r;
-      else spreadTo(adj, r, i + 1, false);
-    } else {                                       // 使いすぎた
-      if (pl.deficit === 'next') adj[i + 1] += r;
-      else spreadTo(adj, r, i + 1, false);
-    }
+    if (!r) return;
+    const rule = r > 0 ? pl.surplus : pl.deficit;
+    if (r > 0 && rule === 'save') { saved += r; return; }    // 余った分は貯金
+    let ok = false;
+    if (rule === 'next') { const j = nextIdx(i); if (j >= 0) { adj[j] += r; ok = true; } }
+    else ok = spreadTo(adj, r, i + 1, fixedMode);
+    if (!ok && r < 0) short += -r;                            // 引く先がない使いすぎ
   });
   const extras = sum(days, d => d.extraSpread + d.extraToday);
   const spent = sum(days, d => d.spent);
@@ -467,7 +473,7 @@ function vToday() {
         <div>期間の残り<br><b class="num">${yen(Math.floor(c.remain))}</b></div>
       </div>
     </div>
-    ${c.short > 0.5 ? `<button class="banner" style="background:var(--danger-soft)" data-act="tab" data-v="plan">⚠️ 平日を${yen(S.plan.minWeekday)}に保つと、休日から引ききれず<b class="neg">${yen(Math.ceil(c.short))}</b>足りなくなる見込みです <span class="link">プランを見る ›</span></button>` : ''}
+    ${c.short > 0.5 ? `<button class="banner" style="background:var(--danger-soft)" data-act="tab" data-v="plan">⚠️ 平日の予算を守ると、休日から引ききれず<b class="neg">${yen(Math.ceil(c.short))}</b>足りなくなる見込みです <span class="link">プランを見る ›</span></button>` : ''}
     ${tomorrow ? `<div class="card" style="padding:14px 16px">
       <div class="between" style="margin-bottom:10px"><h2>この先の予算</h2>
       <span class="sub">明日（${dayLabel(tomorrow.key)}）<b class="num" style="color:var(--text)">${yen(Math.floor(tomorrow.allow))}</b></span></div>
@@ -594,8 +600,17 @@ function vPlan() {
     <div class="section-label">平日と休日の配分</div>
     <div class="card">
       <div class="seg"><button data-act="set" data-k="dayMode" data-v="ratio" class="${pl.dayMode === 'ratio' ? 'on' : ''}">倍率で自動</button>
+        <button data-act="set" data-k="dayMode" data-v="fixed" class="${pl.dayMode === 'fixed' ? 'on' : ''}">平日を固定</button>
         <button data-act="set" data-k="dayMode" data-v="amount" class="${pl.dayMode === 'amount' ? 'on' : ''}">金額を指定</button></div>
-      ${pl.dayMode === 'ratio' ? `
+      ${pl.dayMode === 'fixed' ? `
+        <div class="list" style="margin-top:8px">
+          <div class="field"><span class="lb pos">平日 1日<small>いつもこの額。増えも減りもしません</small></span><span class="yenwrap"><input class="inp num" style="width:110px" type="number" inputmode="numeric" data-bind="weekdayAmt" data-num value="${pl.weekdayAmt}">円</span></div>
+        </div>
+        <div class="result" style="background:var(--off-soft)">
+          <div class="sub">残りを休日${c.nO}日に分けると</div><div class="v num offc">1日 ${yen(Math.floor(c.baseO))}</div>
+          <div class="sub">${yen(fr)} − 平日 ${yen(pl.weekdayAmt)}×${c.nW}日 = ${yen(fr - pl.weekdayAmt * c.nW)}</div></div>
+        <div class="sub" style="margin-top:10px">余った分・使いすぎた分・臨時収入は、すべて休日の予算で調整します。</div>`
+      : pl.dayMode === 'ratio' ? `
         <div style="margin-top:16px"><div class="between"><span class="lb" style="font-weight:600">休日は平日の</span><b class="offc" style="font-size:20px"><span id="ratioLabel">${pl.ratio.toFixed(1)}</span> 倍</b></div>
         <input type="range" min="0.5" max="4" step="0.1" value="${pl.ratio}" data-bind="ratio" data-num data-live="ratioLabel">
         <div class="between sub"><span>0.5倍</span><span>同じ=1.0</span><span>4倍</span></div></div>
@@ -631,8 +646,9 @@ function vPlan() {
     <div class="card" style="padding-top:8px">
       ${opt('deficit', 'next', '明日から引く', '超えた分を、次の日の予算からまとめて引きます。')}
       ${opt('deficit', 'spread', '残りの日に分ける', '超えた分を、残りの日に平日・休日の比率で少しずつ引きます。')}
-      <div class="field" style="margin-top:6px"><span class="lb">平日の最低額<small>これより下げず、足りない分は休日から引きます（0で無効）</small></span>
-        <span class="yenwrap"><input class="inp num" style="width:110px" type="number" inputmode="numeric" data-bind="minWeekday" data-num value="${pl.minWeekday}">円</span></div>
+      ${pl.dayMode === 'fixed' ? `<div class="sub" style="margin-top:10px">「平日を固定」中は、平日は動かさず休日だけで調整します。</div>`
+      : `<div class="field" style="margin-top:6px"><span class="lb">平日の最低額<small>これより下げず、足りない分は休日から引きます（0で無効）</small></span>
+        <span class="yenwrap"><input class="inp num" style="width:110px" type="number" inputmode="numeric" data-bind="minWeekday" data-num value="${pl.minWeekday}">円</span></div>`}
     </div>`;
 }
 
