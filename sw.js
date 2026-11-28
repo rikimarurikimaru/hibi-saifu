@@ -1,14 +1,23 @@
-// オフラインでも開けるようにキャッシュする（オンライン時は常に最新を取得）
-const CACHE = 'hibi-saifu-v4';
+// オフラインでも開けるようにキャッシュする。
+// オンライン時はブラウザのHTTPキャッシュも通さず、常に最新を取りに行く。
+const VERSION = '1.4';
+const CACHE = 'hibi-saifu-' + VERSION;
 const FILES = ['./', './index.html', './manifest.webmanifest', './icons/icon.svg', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
-self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))));
+  self.skipWaiting();
+});
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
-  e.respondWith(fetch(e.request).then(r => {
-    const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return r;
-  }).catch(() => caches.match(e.request, { ignoreSearch: true })));
+  const req = e.request;
+  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  e.respondWith(
+    fetch(req, { cache: 'no-store' }).then(r => {
+      const copy = r.clone(); caches.open(CACHE).then(c => c.put(req, copy)); return r;
+    }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('./index.html')))
+  );
 });

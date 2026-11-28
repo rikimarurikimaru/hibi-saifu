@@ -210,6 +210,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 <div id="sheet"></div>
 
 <script>
+const APP_VERSION = '1.4';
 /* ========== 基本ユーティリティ ========== */
 const $ = s => document.querySelector(s);
 const pad = n => String(n).padStart(2, '0');
@@ -650,7 +651,7 @@ function vSet() {
     <div class="section-label">ホーム画面に追加</div>
     <div class="card"><div class="sub" style="color:var(--text)">iPhone：Safariで開き、共有ボタン →「ホーム画面に追加」<br>Android：Chromeのメニュー →「ホーム画面に追加」</div></div>
     <div class="card" style="padding:4px 16px;margin-top:20px"><button class="item" data-act="reset"><span class="ic" style="background:var(--danger-soft)">↺</span><span class="main"><div class="t neg">全データをリセット</div></div></button></div>
-    <div class="sub" style="text-align:center;margin-top:16px">ひび財布 v1.0</div>`;
+    <div class="sub" style="text-align:center;margin-top:16px">ひび財布 v${APP_VERSION}</div>`;
 }
 
 /* ========== 記録シート ========== */
@@ -785,7 +786,16 @@ let lastDay = todayKey();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && todayKey() !== lastDay) { lastDay = todayKey(); render(); } });
 
 render();
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
+// 新しい版が公開されていたら取り込み、切り替わったら自動で読み込み直す
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  });
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloaded || ui.sheet) return; reloaded = true; location.reload();
+  });
+}
 </script>
 </body>
 </html>
