@@ -211,7 +211,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '4.5';
+const APP_VERSION = '4.6';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = '';   // サーバー公開後にURLを入れる（空のあいだは通知の設定を隠す）
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
@@ -363,6 +363,7 @@ function vToday() {
         <b class="num ${c.left < 0 ? 'neg' : ''}" style="font-size:24px">${c.left < 0 ? '−' : ''}${fmt(Math.abs(c.left))}<small style="font-size:14px">円</small></b></div>
       ${bar(c.spent, c.life, 'var(--accent)')}
       <div class="between" style="margin-top:8px">${kpi('生活費予算', yen(c.life))}${kpi('支出合計', yen(c.spent))}${kpi('使用率', pct(c.usage), c.left < 0 ? 'neg' : '')}</div>
+      ${c.saved ? `<div style="margin-top:10px;font-weight:700" class="${c.saved < 0 ? 'neg' : 'pos'}">ここまでの目標より ${yen(Math.abs(c.saved))} ${c.saved < 0 ? '多く' : '少なく'}使っています</div>` : ''}
       ${c.extraFixed ? `<div class="between" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><span>🧾 生活費の外の支出<div class="sub">貯蓄可能額から引いています</div></span><b class="num">−${yen(c.extraFixed)}</b></div>` : ''}
       <div class="between" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><span>貯蓄可能額<div class="sub">予定 ${yen(c.savablePlan)} ${c.saved >= 0 ? '＋ 節約' : '− 使いすぎ'} ${yen(Math.abs(c.saved))}</div></span><b class="num ${c.savable < 0 ? 'neg' : 'pos'}" style="font-size:20px">${yen(c.savable)}</b></div>
     </div>
