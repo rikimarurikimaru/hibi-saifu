@@ -2,7 +2,6 @@
 // ひび財布の「設定 → ウィジェット」でコピーしたものを、Scriptable に新しいスクリプトとして貼り付けてください。
 const KEY = '__KEY__';
 const URL_ = 'https://hibi-saifu-push.hibisaifu-7k2m.workers.dev/widget/' + KEY;
-const APP = 'https://rikimarurikimaru.github.io/hibi-saifu/';
 
 const pad = n => String(n).padStart(2, '0');
 const now = new Date();
@@ -18,7 +17,7 @@ const mint = new Color('#3ba37a'), coral = new Color('#f06a6a');
 const card = new Color('#ffffff', 0.72);
 
 const w = new ListWidget();
-w.url = APP;
+w.url = URLScheme.forRunningScript();   // タップするとScriptableで更新（Safariは開かない。データが別なので）
 const bg = new LinearGradient();
 bg.colors = [new Color('#fff3e2'), new Color('#ffe1ea')];
 bg.locations = [0, 1];
