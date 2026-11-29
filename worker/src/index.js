@@ -2,7 +2,9 @@
 // 役目は「決まった時刻に、中身のないプッシュ（合図）を送る」ことだけ。
 // 金額などのデータは受け取らない。通知の文面は iPhone 側のアプリが端末内のデータから作る。
 //
-// 保存するもの（KV: SUBS）: プッシュの宛先（購読情報）と、朝・夜の通知時刻（日本時間）だけ。
+// 保存するもの（KV: SUBS）: プッシュの宛先（購読情報）と、朝・夜の通知時刻（日本時間）。
+// ウィジェットをオンにした人だけ、ウィジェット用の数字（日ごとの目標と支出の合計・レベル）を
+// 合言葉（ランダムな文字列）ごとに保存する。何に使ったか（メモ・カテゴリー）は受け取らない。
 
 const ALLOWED_ORIGINS = ['https://rikimarurikimaru.github.io', 'http://localhost:8765'];
 const SUBJECT = 'https://rikimarurikimaru.github.io/hibi-saifu/';
@@ -16,9 +18,15 @@ export default {
       'Access-Control-Allow-Headers': 'Content-Type',
     };
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
+    const path = new URL(req.url).pathname;
+    // ウィジェット（Scriptable）が数字を読みに来る
+    if (req.method === 'GET' && path.startsWith('/widget/')) {
+      const k = path.slice(8);
+      const raw = validKey(k) ? await env.SUBS.get('w:' + k) : null;
+      return new Response(raw || '{}', { status: raw ? 200 : 404, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' } });
+    }
     if (req.method !== 'POST') return new Response('hibi-saifu push server', { headers: cors });
 
-    const path = new URL(req.url).pathname;
     let body;
     try { body = await req.json(); } catch { return new Response('bad json', { status: 400, headers: cors }); }
 
@@ -42,6 +50,14 @@ export default {
       console.log(JSON.stringify({ test: true, status }));
       return new Response('sent ' + status, { status: status < 300 ? 200 : 502, headers: cors });
     }
+    if (path === '/widget') {
+      if (!validKey(body.key)) return new Response('bad key', { status: 400, headers: cors });
+      if (body.off) { await env.SUBS.delete('w:' + body.key); return new Response('ok', { headers: cors }); }
+      const data = JSON.stringify(body.data || {});
+      if (data.length > 4000) return new Response('too large', { status: 413, headers: cors });
+      await env.SUBS.put('w:' + body.key, data, { expirationTtl: 90 * 86400 });   // 90日使わなければ消える
+      return new Response('ok', { headers: cors });
+    }
     return new Response('not found', { status: 404, headers: cors });
   },
 
@@ -53,6 +69,7 @@ export default {
     do {
       const list = await env.SUBS.list({ cursor });
       for (const k of list.keys) {
+        if (k.name.startsWith('w:')) continue;   // ウィジェット用の数字は飛ばす
         const raw = await env.SUBS.get(k.name);
         if (!raw) continue;
         const rec = JSON.parse(raw);
@@ -66,6 +83,7 @@ export default {
   },
 };
 
+const validKey = k => typeof k === 'string' && /^[A-Za-z0-9_-]{24,64}$/.test(k);
 const pad = n => String(n).padStart(2, '0');
 const validTime = t => (typeof t === 'string' && /^([01]\d|2[0-3]):(00|15|30|45)$/.test(t)) ? t : null;
 const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

@@ -211,7 +211,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '5.1';
+const APP_VERSION = '5.2';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = 'https://hibi-saifu-push.hibisaifu-7k2m.workers.dev';
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
@@ -220,6 +220,7 @@ const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSB
 const KEY = 'hibi-saifu.v1';
 const DEFAULT = () => ({
   v: 4, setup: false, items: [], history: {}, monthSettings: {}, zeroDays: {}, lastLv: 1,
+  widget: { on: false, key: '' },
   notify: { on: false, mOn: true, morning: '07:30', eOn: true, evening: '21:00', over: true },
   cats: [
     { id: 'food', icon: '🍙', name: '食費' }, { id: 'daily', icon: '🧴', name: '日用品' },
@@ -270,6 +271,27 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch { if (storageOk) { storageOk = false; alert('この環境ではデータを保存できません（閉じると消えます）'); } }
   saveForWorker();
+  widgetPush();
+}
+// ウィジェット用の数字をサーバーへ送る（記録してから2秒後にまとめて1回）
+let widgetTimer = null;
+function widgetData() {
+  const c = compute(getPeriod(todayKey())), g = growth();
+  return { at: Date.now(), life: c.life, lv: g.lv, icon: g.stage.icon, d: c.days.map(d => [d.key, d.budget, d.spent, d.week]) };
+}
+function widgetPush(now) {
+  if (!S.widget?.on || !S.widget.key || !PUSH_SERVER) return;
+  clearTimeout(widgetTimer);
+  widgetTimer = setTimeout(() => callServer('/widget', { key: S.widget.key, data: widgetData() }).catch(() => {}), now ? 0 : 2000);
+}
+const WIDGET_CODE = "// ひび財布ウィジェット（iPhoneの「Scriptable」アプリ用）\n// ひび財布の「設定 → ウィジェット」でコピーしたものを、Scriptable に新しいスクリプトとして貼り付けてください。\nconst KEY = '__KEY__';\nconst URL_ = 'https://hibi-saifu-push.hibisaifu-7k2m.workers.dev/widget/' + KEY;\nconst APP = 'https://rikimarurikimaru.github.io/hibi-saifu/';\n\nconst pad = n => String(n).padStart(2, '0');\nconst now = new Date();\nconst today = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());\nconst yen = n => (Math.round(n) < 0 ? '−' : '') + Math.abs(Math.round(n)).toLocaleString('ja-JP') + '円';\n\nlet data = null;\ntry { data = await new Request(URL_).loadJSON(); } catch (e) {}\n\nconst w = new ListWidget();\nw.url = APP;\nw.backgroundColor = Color.dynamic(new Color('#ffffff'), new Color('#1c1c1e'));\nw.setPadding(12, 14, 12, 14);\nconst text = Color.dynamic(new Color('#1c1c1e'), new Color('#f2f2f7'));\nconst muted = Color.dynamic(new Color('#8e8e93'), new Color('#8e8e93'));\nconst green = new Color('#30a46c'), red = new Color('#e5484d');\n\nfunction line(parent, label, value, size, color) {\n  const s = parent.addStack(); s.centerAlignContent();\n  const l = s.addText(label); l.font = Font.systemFont(size * 0.62); l.textColor = muted;\n  s.addSpacer();\n  const v = s.addText(value); v.font = Font.boldSystemFont(size); v.textColor = color; v.minimumScaleFactor = 0.6; v.lineLimit = 1;\n}\n\nconst days = data && data.d ? data.d : [];\nconst i = days.findIndex(x => x[0] === today);\nif (i < 0) {\n  const t = w.addText(data && data.d ? 'ひび財布を開くと\\n新しい月になります' : 'ひび財布を開くと\\n数字が出ます');\n  t.font = Font.systemFont(14); t.textColor = text;\n} else {\n  const d = days[i];\n  const dayLeft = d[1] - d[2];\n  const wk = days.filter(x => x[3] === d[3]);\n  const weekLeft = wk.reduce((s, x) => s + x[1] - x[2], 0);\n  const monthLeft = data.life - days.reduce((s, x) => s + x[2], 0);\n  const head = w.addStack(); head.centerAlignContent();\n  const h = head.addText(data.icon + ' Lv.' + data.lv); h.font = Font.boldSystemFont(13); h.textColor = text;\n  head.addSpacer();\n  const ht = head.addText('今日'); ht.font = Font.systemFont(11); ht.textColor = muted;\n  w.addSpacer(2);\n  const big = w.addText(dayLeft < 0 ? 'オーバー ' + yen(-dayLeft) : 'のこり ' + yen(dayLeft));\n  big.font = Font.boldSystemFont(22); big.textColor = dayLeft < 0 ? red : green; big.minimumScaleFactor = 0.5; big.lineLimit = 1;\n  w.addSpacer(6);\n  line(w, '今週', yen(weekLeft), 15, weekLeft < 0 ? red : text);\n  w.addSpacer(2);\n  line(w, '今月', yen(monthLeft), 15, monthLeft < 0 ? red : text);\n}\nw.addSpacer();\nconst ft = w.addText(data && data.at ? '更新 ' + new Date(data.at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '');\nft.font = Font.systemFont(9); ft.textColor = muted;\nw.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);\n\nif (config.runsInWidget) Script.setWidget(w); else await w.presentSmall();\nScript.complete();\n";
+function vWidget() {
+  if (!PUSH_SERVER) return '';
+  if (!S.widget?.on) return `<button class="btn" data-act="widgeton">📱 ウィジェットを使う</button>
+    <div class="sub" style="margin-top:8px">ホーム画面に「今日・今週・今月の残り」を出せます。無料アプリ「Scriptable」を使います。オンにすると、日ごとの目標と支出の合計・レベルだけをサーバーに送ります（何に使ったかは送りません）。</div>`;
+  return `<button class="btn" data-act="widgetcopy">📋 ウィジェットのコードをコピー</button>
+    <div class="sub" style="margin-top:8px;line-height:1.7">① App Storeで「Scriptable」を入れる<br>② Scriptableを開いて右上の＋ → コードを貼り付け → 左上の名前を「ひび財布」にして Done<br>③ ホーム画面を長押し → 左上の＋ → Scriptable → 小サイズを追加<br>④ 追加したウィジェットを長押し →「ウィジェットを編集」→ Script で「ひび財布」を選ぶ</div>
+    <div class="between" style="margin-top:8px"><span class="sub">数字は記録するたびに送られます</span><button class="link" style="color:var(--muted)" data-act="widgetoff">オフにする</button></div>`;
 }
 // 通知を作る Service Worker は localStorage を読めないので、IndexedDB にも写しておく
 function saveForWorker() {
@@ -565,6 +587,8 @@ function vSet() {
     <div class="sub" style="margin:8px 6px">データはこの端末のブラウザの中だけに保存されます。ときどきバックアップしておくと安心です。</div>
     <div class="section-label">通知</div>
     <div class="card">${vNotify()}</div>
+    ${PUSH_SERVER ? `<div class="section-label">ウィジェット</div>
+    <div class="card">${vWidget()}</div>` : ''}
     <div class="card" style="padding:4px 16px;margin-top:20px"><button class="item" data-act="reset"><span class="ic" style="background:var(--danger-soft)">↺</span><span class="main"><div class="t neg">全データをリセット</div></div></button></div>
     <div class="sub" style="text-align:center;margin-top:16px">ひび財布 v${APP_VERSION}</div>`;
 }
@@ -745,6 +769,20 @@ const ACT = {
     S.notify.on = false; save(); render();
     try { const sub = await pushSub(false); if (sub) { await callServer('/unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); } } catch {}
   },
+  widgeton: () => {
+    const key = S.widget?.key || Array.from(crypto.getRandomValues(new Uint8Array(24)), b => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[b & 63]).join('');
+    S.widget = { on: true, key }; save(); render(); widgetPush(true);
+  },
+  widgetoff: () => {
+    const key = S.widget?.key; S.widget = { on: false, key: '' }; save(); render();
+    if (key) callServer('/widget', { key, off: true }).catch(() => {});
+  },
+  widgetcopy: async () => {
+    const text = WIDGET_CODE.replace('__KEY__', S.widget.key);
+    try { await navigator.clipboard.writeText(text); alert('コピーしました。Scriptableに貼り付けてください。'); }
+    catch { prompt('コピーできませんでした。下の文字をすべて選んでコピーしてください。', text); }
+    widgetPush(true);
+  },
   notifytest: async () => {
     try { const sub = await pushSub(true); await callServer('/test', { endpoint: sub.endpoint }); alert('テスト通知を送りました。数秒で届きます（アプリを閉じると見やすいです）。'); }
     catch { alert('通知サーバーにつながりませんでした'); }
@@ -826,6 +864,7 @@ render();
 // 通知がオンなら、開くたびに通知の登録をサーバーへ送り直す（宛先が変わった・消えたときに直る）
 if (S.notify.on && PUSH_SERVER && pushSupported() && Notification.permission === 'granted') syncPush().catch(() => {});
 saveForWorker();
+widgetPush(true);   // 開いたときも最新の数字を送る（日付が変わった・月が変わったとき用）
 // 新しい版が公開されていたら取り込み、切り替わったら自動で読み込み直す
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
