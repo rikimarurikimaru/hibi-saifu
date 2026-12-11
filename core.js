@@ -116,7 +116,7 @@ function compute(period) {
   const keys = range(period.start, period.end), n = keys.length;
   const days = keys.map(k => {
     const off = isOff(k);
-    return { key: k, off, budget: off ? p.holidayAmt : p.weekdayAmt, spent: 0, outside: 0, items: [] };
+    return { key: k, off, budget: off ? p.holidayAmt : p.weekdayAmt, spent: 0, outside: 0, fixedPaid: 0, items: [] };
   });
   const idxOf = {}; days.forEach((d, i) => idxOf[d.key] = i);
   let extraFixed = 0;
@@ -125,6 +125,7 @@ function compute(period) {
     const d = days[i]; d.items.push(it);
     const outside = (it.type === 'expense' && it.outside) || (it.type === 'fixed' && it.fix === 'once');
     if (outside) { const a = Math.round(+it.amount || 0); extraFixed += a; d.outside += a; continue; }   // その日の生活費の外の支出
+    if (it.type === 'fixed') { d.fixedPaid += Math.round(+it.amount || 0); continue; }   // 記録した固定費の支払い（支出合計の表示にだけ足す）
     // 支出（前に「特別支出」で記録したものも支出として数える）。固定費の支払い・臨時収入は生活費に入れない
     if (it.type === 'expense' || it.type === 'special') d.spent += Math.round(+it.amount || 0);
   }
@@ -144,6 +145,8 @@ function compute(period) {
     w.budget = sum(w.days, d => d.budget);
     w.spent = sum(w.days, d => d.spent);
     w.outside = sum(w.days, d => d.outside);           // 生活費の外の支出（支出合計の表示にだけ足す）
+    w.fixedPaid = sum(w.days, d => d.fixedPaid);
+    w.total = w.spent + w.outside + w.fixedPaid;       // 表示用の支出合計
     w.left = w.budget - w.spent;
     w.usage = w.budget > 0 ? w.spent / w.budget : 0;
     w.daysLeft = w.days.filter(d => d.key >= t).length;
@@ -154,6 +157,8 @@ function compute(period) {
     week: todayIdx >= 0 && todayIdx < n ? weeks[days[todayIdx].week] : null,
     life, spent, left: life - spent, usage: life > 0 ? spent / life : 0,
     extraFixed, outside: extraFixed,                    // 生活費の外の支出
+    fixedPaid: sum(days, d => d.fixedPaid),             // 記録した固定費の支払い
+    get total() { return this.spent + this.outside + this.fixedPaid; },   // 表示用の支出合計（生活費＋生活費の外＋固定費）
     savablePlan: p.income - p.fixed - extraFixed - life,                 // 予定の貯蓄可能額
     saved: days.reduce((s, d, i) => s + (i < todayIdx ? d.diff : Math.min(0, d.diff)), 0),   // 節約した分（−なら使いすぎ）
     get savable() { return this.savablePlan + this.saved; },              // 貯蓄可能額

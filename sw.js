@@ -1,7 +1,7 @@
 // オフラインでも開けるようにキャッシュする。
 // オンライン時はブラウザのHTTPキャッシュも通さず、常に最新を取りに行く。
 // あわせて、サーバーからの「合図」（中身なしのプッシュ）を受けて、端末内のデータから通知を作る。
-const VERSION = '5.5';
+const VERSION = '5.6';
 const CACHE = 'hibi-saifu-' + VERSION;
 const FILES = ['./', './index.html', './core.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 

@@ -211,7 +211,7 @@ input[type=range] { width:100%; accent-color:var(--off); }
 
 <script src="core.js"></script>
 <script>
-const APP_VERSION = '5.5';
+const APP_VERSION = '5.6';
 // 通知の合図を送るサーバー（Cloudflare Worker）と、その公開鍵
 const PUSH_SERVER = 'https://hibi-saifu-push.hibisaifu-7k2m.workers.dev';
 const VAPID_PUBLIC = 'BHocjwZozhrDgPk-HiPaiJYBdrQYAGkXNu6Uau9IhtN0vRypulDuQpeoSBinD2Qp0mcHesz4Ez6mQcjOH_Bn9DA';
@@ -394,7 +394,7 @@ function vToday() {
       <div class="between" style="align-items:baseline;margin-top:4px"><span class="sub">残り使用可能額（あと${w.daysLeft}日）</span>
         <b class="num ${w.left < 0 ? 'neg' : 'pos'}" style="font-size:28px">${w.left < 0 ? '−' : ''}${fmt(Math.abs(w.left))}<small style="font-size:14px">円</small></b></div>
       ${bar(w.spent, w.budget, 'var(--accent)')}
-      <div class="between" style="margin-top:8px">${kpi('週間予算', yen(w.budget))}${kpi('支出合計', yen(w.spent + w.outside))}${kpi('使用率', pct(w.usage), w.left < 0 ? 'neg' : '')}</div>
+      <div class="between" style="margin-top:8px">${kpi('週間予算', yen(w.budget))}${kpi('支出合計', yen(w.total))}${kpi('使用率', pct(w.usage), w.left < 0 ? 'neg' : '')}</div>
     </div>
 
     <div class="card" style="padding:16px 18px">
@@ -402,7 +402,7 @@ function vToday() {
       <div class="between" style="align-items:baseline;margin-top:4px"><span class="sub">残額</span>
         <b class="num ${c.left < 0 ? 'neg' : ''}" style="font-size:24px">${c.left < 0 ? '−' : ''}${fmt(Math.abs(c.left))}<small style="font-size:14px">円</small></b></div>
       ${bar(c.spent, c.life, 'var(--accent)')}
-      <div class="between" style="margin-top:8px">${kpi('生活費予算', yen(c.life))}${kpi('支出合計', yen(c.spent + c.outside))}${kpi('使用率', pct(c.usage), c.left < 0 ? 'neg' : '')}</div>
+      <div class="between" style="margin-top:8px">${kpi('生活費予算', yen(c.life))}${kpi('支出合計', yen(c.total))}${kpi('使用率', pct(c.usage), c.left < 0 ? 'neg' : '')}</div>
       ${c.saved ? `<div style="margin-top:10px;font-weight:700" class="${c.saved < 0 ? 'neg' : 'pos'}">ここまでの目標より ${yen(Math.abs(c.saved))} ${c.saved < 0 ? '多く' : '少なく'}使っています</div>` : ''}
       ${c.extraFixed ? `<div class="between" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><span>🧾 生活費の外の支出<div class="sub">貯蓄可能額から引いています</div></span><b class="num">−${yen(c.extraFixed)}</b></div>` : ''}
       <div class="between" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><span>貯蓄可能額<div class="sub">予定 ${yen(c.savablePlan)} ${c.saved >= 0 ? '＋ 節約' : '− 使いすぎ'} ${yen(Math.abs(c.saved))}</div></span><b class="num ${c.savable < 0 ? 'neg' : 'pos'}" style="font-size:20px">${yen(c.savable)}</b></div>
@@ -450,7 +450,7 @@ function vHist() {
       <div style="text-align:center"><b>${monthName(p.start)}分</b><div class="sub">${md(p.start)} 〜 ${md(p.end)}</div></div>
       <button data-act="hoff" data-v="1" ${ui.hOff >= 0 ? 'disabled' : ''}>›</button></div>
     <div class="sum3"><div><div class="sub">生活費予算</div><div class="v num">${fmt(c.life)}</div></div>
-      <div><div class="sub">支出合計</div><div class="v num">${fmt(c.spent + c.outside)}</div>${c.outside ? `<div class="sub num">（うち生活費外 ${fmt(c.outside)}）</div>` : ''}</div>
+      <div><div class="sub">支出合計</div><div class="v num">${fmt(c.total)}</div>${c.outside ? `<div class="sub num">（うち生活費外 ${fmt(c.outside)}）</div>` : ''}${c.fixedPaid ? `<div class="sub num">（うち固定費 ${fmt(c.fixedPaid)}）</div>` : ''}</div>
       <div><div class="sub">残額</div><div class="v num ${c.left < 0 ? 'neg' : 'pos'}">${fmt(c.left)}</div></div></div>
   </div>
   <div class="seg" style="margin-bottom:14px"><button data-act="hview" data-v="list" class="${ui.hView === 'list' ? 'on' : ''}">履歴</button>
@@ -462,7 +462,7 @@ function vHist() {
       <div class="list" style="margin-top:6px">${monthList().map(r => `<div style="padding:10px 0">
         <div class="between"><b>${monthName(r.period.start)}分<span class="sub" style="font-weight:400"> ${md(r.period.start)}〜${md(r.period.end)}</span></b>
           <span class="badge ${r.ended ? 'on' : 'off'}">${r.ended ? '確定' : '今月'}</span></div>
-        <div class="between sub"><span>生活費予算 ${yen(r.life)}</span><span>支出合計 ${yen(r.spent + r.outside)}${r.outside ? ` <span class="sub">（うち生活費外 ${fmt(r.outside)}）</span>` : ''}（使用率 ${pct(r.usage)}）</span></div>
+        <div class="between sub"><span>生活費予算 ${yen(r.life)}</span><span>支出合計 ${yen(r.total)}${r.outside || r.fixedPaid ? ` <span class="sub">（うち${[r.outside ? `生活費外 ${fmt(r.outside)}` : '', r.fixedPaid ? `固定費 ${fmt(r.fixedPaid)}` : ''].filter(Boolean).join('・')}）</span>` : ''}（使用率 ${pct(r.usage)}）</span></div>
         <div class="between"><span>残額 <b class="num ${r.left < 0 ? 'neg' : 'pos'}">${yen(r.left)}</b></span><span class="sub">${r.extraFixed ? `生活費の外 ${yen(r.extraFixed)} · ` : ''}${r.ended ? '貯蓄できた額' : '貯蓄可能額'} <b class="${r.savable < 0 ? 'neg' : 'pos'}">${yen(r.savable)}</b>（節約 ${r.saved >= 0 ? '+' : '−'}${fmt(Math.abs(r.saved))}）</span></div>
         ${payBox(r)}
       </div>`).join('')}</div></div>`;

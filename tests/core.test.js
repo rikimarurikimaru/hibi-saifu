@@ -255,3 +255,16 @@ test('貯めた額には、使い始める前の日（最初の記録より前�
   // 11/25〜27 は使い始める前。11/28 は 4,500 − 1,000 = 3,500、11/29 は記録なし 4,500
   assert.equal(totalSaved(), 3500 + 4500);
 });
+
+test('表示用の支出合計 = 生活費の支出 ＋ 生活費の外 ＋ 記録した固定費。残額・使用率・貯蓄可能額は変わらない', () => {
+  setup([exp('2026-12-01', 1500), { ...exp('2026-12-01', 12000), outside: true },
+    { id: 700, type: 'fixed', fix: 1, amount: 65000, date: '2026-12-01' }]);
+  at('2026-12-01');
+  const c = cur();
+  assert.equal(c.fixedPaid, 65000);
+  assert.equal(c.total, 1500 + 12000 + 65000);
+  assert.equal(c.week.total, 1500 + 12000 + 65000);
+  assert.equal(c.spent, 1500);
+  assert.equal(c.left, 80000 - 1500);
+  assert.equal(c.savablePlan, 30000 - 12000);
+});
