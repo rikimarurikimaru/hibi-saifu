@@ -143,6 +143,7 @@ function compute(period) {
     w.partial = w.days.length < 7;
     w.budget = sum(w.days, d => d.budget);
     w.spent = sum(w.days, d => d.spent);
+    w.outside = sum(w.days, d => d.outside);           // 生活費の外の支出（支出合計の表示にだけ足す）
     w.left = w.budget - w.spent;
     w.usage = w.budget > 0 ? w.spent / w.budget : 0;
     w.daysLeft = w.days.filter(d => d.key >= t).length;
