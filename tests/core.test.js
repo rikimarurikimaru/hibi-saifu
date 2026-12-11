@@ -261,8 +261,18 @@ test('総支出合計 = 生活費の支出 ＋ 生活費の外 ＋ 設定の固�
     { id: 700, type: 'fixed', fix: 1, amount: 65000, date: '2026-12-01' }]);
   at('2026-12-01');
   const c = cur();
-  assert.equal(c.total, 1500 + 12000 + c.plan.fixed);
+  assert.equal(c.total, 1500 + 12000 + c.plan.fixed);   // 12/1は28日（11/28）を過ぎているので固定費も入る
   assert.equal(c.spent, 1500);
   assert.equal(c.left, 80000 - 1500);
   assert.equal(c.savablePlan, 30000 - 12000);
+});
+
+test('固定費は毎月28日に引く（25日〜27日は総支出に入らない）', () => {
+  setup([exp('2026-11-26', 1000)]);
+  at('2026-11-27');
+  assert.equal(cur().fixedDay, '2026-11-28');
+  assert.equal(cur().fixedOut, 0);
+  assert.equal(cur().total, 1000);
+  at('2026-11-28');
+  assert.equal(cur().total, 1000 + cur().plan.fixed);
 });

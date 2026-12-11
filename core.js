@@ -153,7 +153,9 @@ function compute(period) {
     week: todayIdx >= 0 && todayIdx < n ? weeks[days[todayIdx].week] : null,
     life, spent, left: life - spent, usage: life > 0 ? spent / life : 0,
     extraFixed, outside: extraFixed,                    // 生活費の外の支出
-    get total() { return this.spent + this.outside + this.plan.fixed; },   // 総支出合計（生活費＋生活費の外＋固定費。固定費は設定の合計を支払い済みとして数える）
+    fixedDay: keys.find(k => k.endsWith('-28')) || period.start,          // 固定費を引く日（毎月28日）
+    get fixedOut() { return t >= this.fixedDay ? this.plan.fixed : 0; },  // 28日になったら、設定の固定費の合計を支払い済みにする
+    get total() { return this.spent + this.outside + this.fixedOut; },    // 総支出合計（生活費＋生活費の外＋固定費）
     savablePlan: p.income - p.fixed - extraFixed - life,                 // 予定の貯蓄可能額
     saved: days.reduce((s, d, i) => s + (i < todayIdx ? d.diff : Math.min(0, d.diff)), 0),   // 節約した分（−なら使いすぎ）
     get savable() { return this.savablePlan + this.saved; },              // 貯蓄可能額
